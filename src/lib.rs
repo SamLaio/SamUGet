@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 
 mod aria2;
 mod aria2_rpc;
+mod browser_inbox;
 mod desktop;
 mod destination;
 #[cfg(windows)]
@@ -20,6 +21,8 @@ mod drop_target;
 mod filename;
 mod floating;
 mod toolbar;
+#[cfg(windows)]
+mod tray;
 
 #[derive(Parser)]
 #[command(version = env!("CARGO_PKG_VERSION").trim_end_matches(".0"), about = "SamUGet 下載管理器")]
@@ -94,7 +97,21 @@ struct Task {
 }
 
 pub fn run_desktop(data_dir: Option<PathBuf>) -> Result<()> {
-    desktop::open(data_directory(data_dir)?)
+    run_desktop_with_source(data_dir, None)
+}
+
+pub fn run_desktop_with_source(data_dir: Option<PathBuf>, source: Option<String>) -> Result<()> {
+    desktop::open(data_directory(data_dir)?, source)
+}
+
+pub fn validate_download_address(source: &str) -> Result<()> {
+    let url = reqwest::Url::parse(source)?;
+    anyhow::ensure!(
+        !source.chars().any(char::is_control)
+            && matches!(url.scheme(), "http" | "https" | "ftp" | "sftp" | "magnet"),
+        "不支援此下載網址"
+    );
+    Ok(())
 }
 
 fn data_directory(path: Option<PathBuf>) -> Result<PathBuf> {

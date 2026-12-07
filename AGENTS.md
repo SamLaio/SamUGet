@@ -12,7 +12,7 @@ Windows 桌面介面參照 uGet 2.2.3 的配置與操作流程。上方工具列
 
 雙擊 `samuget.exe` 應直接開啟圖形介面，避免另開命令視窗。命令列入口 `samuget-cli.exe` 和圖形介面共用任務資料與下載邏輯。
 
-目前產品版號為 `0.1`，Cargo 的版本來源為 `Cargo.toml` 中的 `0.1.0`。專案採 GPLv3，授權識別碼為 `GPL-3.0-only`，全文見 `LICENSE`。
+目前產品版號為 `0.2`，Cargo 的版本來源為 `Cargo.toml` 中的 `0.2.0`。專案採 GPLv3，授權識別碼為 `GPL-3.0-only`，全文見 `LICENSE`。
 
 ## 文件語言
 

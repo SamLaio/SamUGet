@@ -1,5 +1,17 @@
 # 開發與驗收
 
+## 油猴與瀏覽器整合
+
+Firefox 和 Chrome 共用同一支油猴腳本。若同時使用兩個瀏覽器，請在各自的油猴選單貼上同一組配對碼。
+
+1. 開啟 SamUGet，從工具列的「設定」按「複製配對碼」。
+2. 在油猴建立新腳本，貼上 [samuget.user.js](../scripts/samuget.user.js) 的內容並儲存。開啟網頁，在油猴選單選「設定 SamUGet 配對碼」，貼上配對碼。
+3. 保持 SamUGet 開啟。從油猴選單選「傳送目前網址到 SamUGet」，即可把瀏覽器網址列中的網址帶入「新增下載」，並在 SamUGet 選擇儲存位置及是否立即下載。
+
+配對碼隨任務資料保存，重新開啟程式可沿用。從 PowerShell 也可直接執行 `.\samuget.exe "https://example.com/file.zip"`。
+
+## 建置與檢查
+
 使用 Rust 和 Cargo 建置。
 
 ```powershell
@@ -15,7 +27,7 @@ cargo test --locked
 Windows x64 交付建置使用 [aria2 1.37.0 官方發行](https://github.com/aria2/aria2/releases/tag/release-1.37.0)的 `aria2-1.37.0-win-64bit-build1.zip`。解壓後設定 `SAMUGET_ARIA2_EXE` 為其中的 `aria2c.exe` 絕對路徑。此版 EXE 的 SHA-256 為 `BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2`。
 
 ```powershell
-$productVersion = '0.1'
+$productVersion = '0.2'
 if ((Get-FileHash -LiteralPath $env:SAMUGET_ARIA2_EXE).Hash -ne 'BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2') {
     throw '內建 aria2 的 SHA-256 不符'
 }

@@ -10,10 +10,10 @@ SamUGet 採 [GPLv3 授權](LICENSE)。
 
 Windows x64 版內建 aria2，可直接執行。
 
-- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.1/samuget.exe)，雙擊開啟。
-- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.1/SamUGet-0.1-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具 `samuget-cli.exe` 與授權文件。
+- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2/samuget.exe)，雙擊開啟。
+- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.2/SamUGet-0.2-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具 `samuget-cli.exe`、Firefox 和 Chrome 共用的油猴腳本與授權文件。
 
-其他版本請見 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases)。
+各版本請見 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases)。
 
 ## 使用
 
@@ -27,9 +27,22 @@ Windows x64 版內建 aria2，可直接執行。
 
 ![新增下載對話框，可輸入網址、選擇檔案與儲存資料夾，並勾選立即下載](docs/screenshots/add-download.png)
 
-也可將瀏覽器連結或種子檔拖到浮動圖示來新增任務。滑鼠移到圖示上可查看各未完成任務的進度。下載完成後，選取任務並點選「開啟檔案位置」，即可在檔案總管找到檔案。
+將瀏覽器連結或種子檔拖到浮動圖示，或單擊圖示，可以新增任務。雙擊浮動圖示會顯示主視窗。滑鼠移到圖示上可查看各未完成任務的進度。下載完成後，可用清單上方的「開啟檔案位置」在檔案總管找到檔案。
 
 ![浮動圖示及滑鼠移入後的進度清單，皆顯示 guide.zip 已下載 45%](docs/screenshots/floating-progress.png)
+
+在「設定」勾選「最小化到通知欄」後，最小化會將主視窗收進 Windows 工作列的通知區域，點擊 SamUGet 通知欄圖示即可還原。
+
+### 油猴安裝與使用
+
+Firefox 和 Chrome 共用同一支腳本。配對和傳送網址都從 Tampermonkey（油猴）選單操作。
+
+1. **安裝油猴**　依瀏覽器選擇 [Firefox 附加元件](https://addons.mozilla.org/firefox/addon/tampermonkey/) 或 [Chrome 安裝頁](https://www.tampermonkey.net/index.php?browser=chrome)。
+2. **安裝腳本**　從油猴選單開啟「新增腳本」，把 [SamUGet 油猴腳本](scripts/samuget.user.js) 的完整內容貼入編輯器並儲存，然後重新整理網頁。完整 ZIP 內也有 `scripts/samuget.user.js`。
+3. **配對**　開啟 SamUGet 0.2，在「設定」點選「複製配對碼」。回到瀏覽器，從油猴選單點選「設定 SamUGet 配對碼」並貼上。若同時使用 Firefox 和 Chrome，請在兩個瀏覽器各貼一次同一組碼。
+4. **傳送下載**　保持 SamUGet 開啟。在瀏覽器的油猴選單選「傳送目前網址到 SamUGet」。網址會帶入 SamUGet 的「新增下載」，確認儲存位置後即可建立任務。
+
+Chrome 138 以上請在 `chrome://extensions` 開啟 Tampermonkey 的「詳細資料」，啟用「允許使用者指令碼」。 [Tampermonkey 說明](https://www.tampermonkey.net/faq.php?locale=en&q=Q209)
 
 ### 命令列版
 

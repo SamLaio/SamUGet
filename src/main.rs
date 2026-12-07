@@ -8,8 +8,13 @@ use clap::Parser;
 struct Args {
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    source: Option<String>,
 }
 
 fn main() -> anyhow::Result<()> {
-    samuget::run_desktop(Args::parse().data_dir)
+    let Args { data_dir, source } = Args::parse();
+    if let Some(source) = &source {
+        samuget::validate_download_address(source)?;
+    }
+    samuget::run_desktop_with_source(data_dir, source)
 }

@@ -7,6 +7,7 @@ use anyhow::{Result, anyhow};
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily, Panel};
 use serde::{Deserialize, Serialize};
 
+use crate::browser_inbox::BrowserInbox;
 use crate::destination::{Choice, Conflict, Source};
 use crate::floating::{ActiveTask, Floating, Menu, Progress};
 use crate::toolbar::Action;
@@ -22,6 +23,7 @@ struct WindowPositions {
     floating: Option<[f32; 2]>,
     floating_visible: bool,
     download_limit: usize,
+    minimize_to_tray: bool,
 }
 
 impl Default for WindowPositions {
@@ -31,6 +33,7 @@ impl Default for WindowPositions {
             floating: None,
             floating_visible: true,
             download_limit: 3,
+            minimize_to_tray: false,
         }
     }
 }
@@ -46,7 +49,7 @@ impl WindowPositions {
     }
 }
 
-pub(super) fn open(directory: PathBuf) -> Result<()> {
+pub(super) fn open(directory: PathBuf, source: Option<String>) -> Result<()> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/samuget.png"))?;
     let positions = WindowPositions::load(&directory);
     let mut viewport = egui::ViewportBuilder::default()
@@ -84,6 +87,9 @@ pub(super) fn open(directory: PathBuf) -> Result<()> {
                 }
             }
             let mut app = Desktop {
+                #[cfg(windows)]
+                tray: None,
+                browser_inbox: BrowserInbox::open(&directory, context.clone()),
                 directory,
                 tasks: Vec::new(),
                 selected: None,
@@ -100,7 +106,7 @@ pub(super) fn open(directory: PathBuf) -> Result<()> {
                 saved_positions: positions,
                 exiting: false,
                 adding: false,
-                add_near_floating: false,
+                add_cursor: None,
                 add_positioned_height: None,
                 start_immediately: false,
                 url: String::new(),
@@ -113,7 +119,17 @@ pub(super) fn open(directory: PathBuf) -> Result<()> {
                 conflict_error: None,
                 delete_when_stopped: None,
             };
+            #[cfg(windows)]
+            if positions.minimize_to_tray {
+                match crate::tray::Tray::new(creation) {
+                    Ok(tray) => app.tray = Some(tray),
+                    Err(error) => app.status = error.to_string(),
+                }
+            }
             app.refresh();
+            if source.is_some() {
+                app.open_add(context, source);
+            }
             Ok(Box::new(app))
         }),
     )
@@ -128,6 +144,9 @@ enum Filter {
 }
 
 struct Desktop {
+    #[cfg(windows)]
+    tray: Option<crate::tray::Tray>,
+    browser_inbox: Result<BrowserInbox>,
     directory: PathBuf,
     tasks: Vec<Task>,
     selected: Option<usize>,
@@ -139,7 +158,7 @@ struct Desktop {
     saved_positions: WindowPositions,
     exiting: bool,
     adding: bool,
-    add_near_floating: bool,
+    add_cursor: Option<[i32; 2]>,
     add_positioned_height: Option<f32>,
     start_immediately: bool,
     url: String,
@@ -189,7 +208,7 @@ impl Desktop {
         }
     }
 
-    fn open_add(&mut self, context: &egui::Context, source: Option<String>, near_floating: bool) {
+    fn open_add(&mut self, context: &egui::Context, source: Option<String>) {
         if !self.adding {
             self.start_immediately = false;
             self.add_error = None;
@@ -201,7 +220,7 @@ impl Desktop {
         if let Some(source) = source {
             self.url = source;
         }
-        self.add_near_floating = near_floating;
+        self.add_cursor = crate::floating::cursor_position();
         self.add_positioned_height = None;
         self.adding = true;
         context.send_viewport_cmd_to(add_viewport(), egui::ViewportCommand::Focus);
@@ -503,7 +522,23 @@ impl eframe::App for Desktop {
         self.save_positions();
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.adding
+            && !self.exiting
+            && let Ok(inbox) = &self.browser_inbox
+            && let Ok(source) = inbox.urls.try_recv()
+        {
+            self.open_add(context, Some(source));
+            if context.input(|input| input.viewport().visible() == Some(false)) {
+                context.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                context.request_repaint();
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(not(windows))]
+        let _ = frame;
         self.poll_workers();
         let context = ui.ctx().clone();
         if let Some(id) = self.delete_when_stopped
@@ -591,10 +626,10 @@ impl eframe::App for Desktop {
             self.status = error;
         }
         if let Some(source) = event.source {
-            self.open_add(&context, Some(source), true);
+            self.open_add(&context, Some(source));
         }
         match event.action {
-            Some(Menu::Add) => self.open_add(&context, None, true),
+            Some(Menu::Add) => self.open_add(&context, None),
             Some(Menu::Start) => {
                 if let Some(id) = start_id {
                     self.start_or_resume(&context, id);
@@ -625,7 +660,7 @@ impl eframe::App for Desktop {
         Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if Action::Add.button(ui, !self.exiting).clicked() {
-                    self.open_add(&context, None, false);
+                    self.open_add(&context, None);
                 }
                 if Action::Start
                     .button(ui, !self.exiting && selected_start.is_some())
@@ -995,8 +1030,8 @@ impl eframe::App for Desktop {
                     }
                 });
             });
-            if self.adding && self.add_near_floating && self.add_positioned_height != Some(height) {
-                if self.floating.place_add_dialog() {
+            if self.adding && self.add_positioned_height != Some(height) {
+                if self.floating.place_add_dialog(self.add_cursor) {
                     self.add_positioned_height = Some(height);
                 } else {
                     context.request_repaint_after(std::time::Duration::from_millis(120));
@@ -1031,6 +1066,34 @@ impl eframe::App for Desktop {
                             submit.on_disabled_hover_text("請輸入 1 至 32 的整數");
                         }
                     });
+                    ui.horizontal(|ui| match &self.browser_inbox {
+                        Ok(inbox) => {
+                            ui.label("油猴配對碼");
+                            if ui.button("複製配對碼").clicked() {
+                                ui.ctx().copy_text(inbox.code.clone());
+                                self.status = "已複製油猴配對碼".into();
+                            }
+                        }
+                        Err(error) => {
+                            ui.label(format!("油猴連線：{error:#}"));
+                        }
+                    });
+                    #[cfg(windows)]
+                    {
+                        let mut enabled = self.tray.is_some();
+                        if ui.checkbox(&mut enabled, "最小化到通知欄").changed() {
+                            if enabled {
+                                match crate::tray::Tray::new(frame) {
+                                    Ok(tray) => self.tray = Some(tray),
+                                    Err(error) => self.status = error.to_string(),
+                                }
+                            } else {
+                                self.tray = None;
+                            }
+                            self.positions.minimize_to_tray = self.tray.is_some();
+                            self.save_positions();
+                        }
+                    }
                 });
             self.settings_limit = (open && saved.is_none()).then_some(input);
             if let Some(limit) = saved {
@@ -1087,6 +1150,7 @@ fn add_viewport() -> egui::ViewportId {
 }
 
 fn show_main(context: &egui::Context) {
+    context.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
     context.send_viewport_cmd_to(
         egui::ViewportId::ROOT,
         egui::ViewportCommand::Minimized(false),

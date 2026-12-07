@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use crate::Task;
 
 const SIZE: f32 = 48.0;
+const SINGLE_CLICK_DELAY: Duration = Duration::from_millis(320);
 
 #[derive(Clone, Copy)]
 pub(super) enum Progress {
@@ -42,6 +43,7 @@ pub(super) struct Floating {
     initial_position: Option<[f32; 2]>,
     icon: egui::TextureHandle,
     hover_deadline: Option<Instant>,
+    add_after_click: Option<Instant>,
     #[cfg(windows)]
     title: String,
     #[cfg(windows)]
@@ -61,6 +63,7 @@ impl Floating {
             visible,
             initial_position: position,
             hover_deadline: None,
+            add_after_click: None,
             icon: context.load_texture(
                 "floating-download",
                 egui::ColorImage::from_rgba_unmultiplied(
@@ -86,11 +89,14 @@ impl Floating {
         self.visible
     }
 
-    pub(super) fn place_add_dialog(&self) -> bool {
+    pub(super) fn place_add_dialog(&self, cursor: Option<[i32; 2]>) -> bool {
         #[cfg(windows)]
-        return place_dialog(self.window_title()).is_ok();
+        return place_dialog(self.visible.then(|| self.window_title()), cursor).is_ok();
         #[cfg(not(windows))]
-        true
+        {
+            let _ = cursor;
+            true
+        }
     }
 
     pub fn show(
@@ -105,6 +111,7 @@ impl Floating {
         let mut event = Event::default();
         if !self.visible {
             self.hover_deadline = None;
+            self.add_after_click = None;
             #[cfg(windows)]
             {
                 self.registration = None;
@@ -172,10 +179,14 @@ impl Floating {
                             );
                         }
                         if button.drag_started_by(egui::PointerButton::Primary) {
+                            self.add_after_click = None;
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
-                        if button.clicked() {
-                            event.action = Some(Menu::Add);
+                        if button.double_clicked() {
+                            self.add_after_click = None;
+                            event.action = Some(Menu::Show);
+                        } else if button.clicked() {
+                            self.add_after_click = Some(Instant::now() + SINGLE_CLICK_DELAY);
                         }
                         #[cfg(not(windows))]
                         button.context_menu(|ui| {
@@ -246,6 +257,17 @@ impl Floating {
             self.visible = false;
         }
         if event.closed || event.action.is_some() || event.source.is_some() {
+            self.add_after_click = None;
+        } else if let Some(deadline) = self.add_after_click {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.add_after_click = None;
+                event.action = Some(Menu::Add);
+            } else {
+                context.request_repaint_after(remaining);
+            }
+        }
+        if event.closed || event.action.is_some() || event.source.is_some() {
             self.hover_deadline = None;
         } else {
             if hovered {
@@ -273,42 +295,71 @@ impl Floating {
     }
 }
 
+pub(super) fn cursor_position() -> Option<[i32; 2]> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+        let mut cursor = POINT::default();
+        unsafe { GetCursorPos(&mut cursor).ok()? };
+        Some([cursor.x, cursor.y])
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 #[cfg(windows)]
-fn place_dialog(floating_title: &str) -> anyhow::Result<()> {
-    use windows::Win32::Foundation::RECT;
+fn place_dialog(floating_title: Option<&str>, cursor: Option<[i32; 2]>) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetWindowRect, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOSIZE,
-        SWP_NOZORDER, SetWindowPos,
+        FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
     };
     use windows_core::{HSTRING, PCWSTR, w};
 
-    // Read screen coordinates in pixels so placement follows the floating window's monitor.
+    // Screen coordinates and each monitor's work area use the same pixel units.
     unsafe {
-        let floating = FindWindowW(PCWSTR::null(), &HSTRING::from(floating_title))?;
-        let dialog = FindWindowW(PCWSTR::null(), w!("新增下載"))?;
-        let mut process = 0;
-        GetWindowThreadProcessId(dialog, Some(&mut process));
-        anyhow::ensure!(
-            process == std::process::id(),
-            "找不到本程式的新增下載對話框"
-        );
-        let mut icon = RECT::default();
+        let mut after = None;
+        let dialog = loop {
+            let window = FindWindowExW(None, after, PCWSTR::null(), w!("新增下載"))?;
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process == std::process::id() {
+                break window;
+            }
+            after = Some(window);
+        };
         let mut window = RECT::default();
-        GetWindowRect(floating, &mut icon)?;
         GetWindowRect(dialog, &mut window)?;
+        let (anchor, screen) = if let Some(title) = floating_title {
+            let floating = FindWindowW(PCWSTR::null(), &HSTRING::from(title))?;
+            let mut icon = RECT::default();
+            GetWindowRect(floating, &mut icon)?;
+            (icon, MonitorFromWindow(floating, MONITOR_DEFAULTTONEAREST))
+        } else {
+            let [x, y] = cursor
+                .or_else(cursor_position)
+                .ok_or_else(|| anyhow::anyhow!("無法取得滑鼠位置"))?;
+            (
+                RECT {
+                    left: x,
+                    top: y,
+                    right: x,
+                    bottom: y,
+                },
+                MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST),
+            )
+        };
         let mut monitor = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        GetMonitorInfoW(
-            MonitorFromWindow(floating, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        )
-        .ok()?;
-        let (x, y) = adjacent_position(icon, window, monitor.rcWork);
+        GetMonitorInfoW(screen, &mut monitor).ok()?;
+        let (x, y) = adjacent_position(anchor, window, monitor.rcWork);
         SetWindowPos(
             dialog,
             None,
