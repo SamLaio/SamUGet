@@ -1,31 +1,29 @@
-# SamUGet 0.1
+# SamUGet
 
-SamUGet 是 Windows 優先的 Rust 下載管理器。從 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases) 下載 Windows x64 ZIP，解壓縮後雙擊 `samuget.exe` 開啟圖形介面。
+## 簡介
 
-在工具列選擇「新增下載」，輸入下載來源和儲存資料夾，再按「加入佇列」。本機種子檔或 Metalink 可用來源欄位旁的「選擇檔案」帶入路徑。儲存位置可直接輸入，或按「選擇資料夾」。HTTP／HTTPS 優先使用伺服器提供的檔名，再使用網址路徑中的檔名。下一次新增任務時，程式會帶入最近一次成功建立任務的資料夾，重新開啟後仍會保留。
+SamUGet 是以 Rust 開發的 Windows 下載管理器，操作介面參考 uGet。支援 HTTP／HTTPS、FTP／SFTP、BitTorrent、磁力連結與 Metalink。可以同時下載多個任務、拖曳調整排隊順序，並透過桌面浮動圖示新增下載、查看進度。
 
-勾選「建立後立即下載」，或在清單選取任務後按「開始下載」，會依工具列「設定」中的同時下載上限啟動任務。預設上限為 3，可設定 1 至 32。名額滿時，新啟動的任務會顯示「排隊中」，有空位後依入列順序自動開始。未勾選「建立後立即下載」的任務會先保留為「待下載」。左側可以切換全部、待下載與已完成的任務。BT 支援磁力連結及本機或網路上的 `.torrent`，也可加入 Metalink 和 FTP／SFTP。Windows x64 交付版內建這些下載所需的 aria2 引擎。
+SamUGet 採 [GPLv3 授權](LICENSE)。
 
-將滑鼠移到工具列圖示上可查看操作名稱。任務清單右側有垂直捲軸，過長的檔名與路徑可用滑鼠懸停查看全文。選取任務後，「開啟檔案位置」會開啟檔案總管並選取已完成的單一下載檔；其餘任務可開啟儲存資料夾。「開啟檔案」圖示可直接開啟已完成的單一檔案。
+## 安裝
 
-工具列的垃圾桶選單可刪除選取的任務，或一次清除已完成紀錄。刪除未完成的任務會先停止下載，並清理該任務的 SamUGet 暫存資料。已下載完成的檔案會保留。
+Windows x64 版內建 aria2，可直接執行。
 
-遇到同名檔案時，可選擇「替代」、「改名」並輸入檔名，或「自動加編號」產生 `檔名_1.副檔名`、`檔名_2.副檔名` 等可用名稱。
+- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.1/samuget.exe)，雙擊開啟。
+- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.1/SamUGet-0.1-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具 `samuget-cli.exe` 與授權文件。
 
-拖曳排隊中任務的檔名或狀態，可將它移到另一筆排隊任務上方或下方。下一個空出的下載名額會依調整後的順序啟動。
+其他版本請見 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases)。
 
-浮動圖示可拖曳移動，並保持置頂。圖示會顯示目前任務的下載百分比，來源未提供總大小時會顯示「…」。滑鼠移到浮動圖示上，即可查看未完成任務各自的進度與狀態。將瀏覽器連結或單一種子檔拖到圖示上，或直接點擊圖示，會開啟獨立的「新增下載」對話框。右鍵提供「新增任務」、「開始下載」、「暫停下載」、「顯示視窗」與「結束程式」。開始、暫停或繼續會優先作用於主視窗選取的適用任務。主視窗工具列可切換浮動圖示的顯示狀態。
+## 使用
 
-重新開啟時會還原主視窗與浮動圖示的位置、浮動圖示的顯示狀態，以及同時下載上限。
+1. 點選工具列的「新增下載」，貼上網址或磁力連結，也可用「選擇檔案」加入本機種子檔或 Metalink。
+2. 指定儲存資料夾。勾選「建立後立即下載」後按「加入佇列」，或稍後從清單選取任務並按「開始下載」。
+3. 在「設定」調整同時下載數量。超過上限的任務會排隊，拖曳排隊任務可調整啟動順序。
 
-命令列操作使用 `samuget-cli.exe`，和視窗版共用任務清單。
+也可將瀏覽器連結或種子檔拖到浮動圖示來新增任務。滑鼠移到圖示上可查看各未完成任務的進度。下載完成後，選取任務並點選「開啟檔案位置」，即可在檔案總管找到檔案。
 
-```powershell
-.\release\0.1\samuget-cli.exe add-to "https://example.com/file.zip" ".\downloads"
-.\release\0.1\samuget-cli.exe list
-.\release\0.1\samuget-cli.exe run 1
-```
+## 參考專案
 
-下載完成後才會將檔案放到指定位置，既有檔案會保留。可用 `--data-dir` 指定任務資料目錄。預設使用 Windows 的本機應用程式資料目錄下的 `SamUGet`。
-
-授權採 GPLv3，全文見 [LICENSE](LICENSE)。
+- **uGet** 提供桌面介面與下載工作流程的設計參考。 [uGet 專案頁](https://sourceforge.net/projects/urlget/)
+- **aria2** 提供 BitTorrent、磁力連結、Metalink 和 FTP／SFTP 的下載引擎。 [aria2 專案頁](https://github.com/aria2/aria2)
