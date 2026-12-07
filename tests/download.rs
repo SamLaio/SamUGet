@@ -1,0 +1,134 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::process::{Command, Output};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use tempfile::TempDir;
+
+fn run(directory: &TempDir, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_samuget-cli"))
+        .arg("--data-dir")
+        .arg(directory.path().join("state"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn can_add_and_finish_another_task_while_a_transfer_is_open() {
+    let directory = TempDir::new().unwrap();
+    let first = TcpListener::bind("127.0.0.1:0").unwrap();
+    let second = TcpListener::bind("127.0.0.1:0").unwrap();
+    let first_url = format!("http://{}/first.txt", first.local_addr().unwrap());
+    let second_url = format!("http://{}/second.txt", second.local_addr().unwrap());
+    let (ready, started) = mpsc::channel();
+    let (release, finish) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut first_stream, _) = first.accept().unwrap();
+        read_request(&mut first_stream);
+        ready.send(()).unwrap();
+        // Keep the first response open while a different task is added and downloaded.
+        let second_server = thread::spawn(move || {
+            let (mut stream, _) = second.accept().unwrap();
+            read_request(&mut stream);
+            respond(&mut stream, "second");
+        });
+        let overlapped = finish.recv_timeout(Duration::from_secs(5)).is_ok();
+        respond(&mut first_stream, "first");
+        second_server.join().unwrap();
+        assert!(overlapped, "second task was blocked by the first download");
+    });
+
+    let first_path = directory.path().join("first.txt");
+    let second_path = directory.path().join("second.txt");
+    assert!(
+        run(
+            &directory,
+            &["add", &first_url, first_path.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+    thread::scope(|scope| {
+        let running = scope.spawn(|| run(&directory, &["run", "1"]));
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let added = run(
+            &directory,
+            &["add", &second_url, second_path.to_str().unwrap()],
+        );
+        let completed = run(&directory, &["run", "2"]);
+        let _ = release.send(());
+        assert!(added.status.success(), "{added:?}");
+        assert!(completed.status.success(), "{completed:?}");
+        assert!(running.join().unwrap().status.success());
+    });
+    server.join().unwrap();
+    assert_eq!(fs::read(first_path).unwrap(), b"first");
+    assert_eq!(fs::read(second_path).unwrap(), b"second");
+    let listing = run(&directory, &["list"]);
+    assert_eq!(
+        String::from_utf8(listing.stdout)
+            .unwrap()
+            .matches("已完成")
+            .count(),
+        2
+    );
+}
+
+fn read_request(socket: &mut std::net::TcpStream) {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        socket.read_exact(&mut byte).unwrap();
+        request.push(byte[0]);
+    }
+}
+
+fn respond(socket: &mut std::net::TcpStream, body: &str) {
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+#[test]
+fn downloads_a_saved_task_in_a_new_process() {
+    let directory = TempDir::new().unwrap();
+    let output = directory.path().join("download.txt");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/download.txt", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        read_request(&mut socket);
+        respond(&mut socket, "hello");
+    });
+
+    assert!(
+        run(&directory, &["add", &url, output.to_str().unwrap()])
+            .status
+            .success()
+    );
+    fs::write(&output, b"existing").unwrap();
+    assert!(!run(&directory, &["run", "1"]).status.success());
+    assert_eq!(fs::read(&output).unwrap(), b"existing");
+    fs::remove_file(&output).unwrap();
+
+    let result = run(&directory, &["run", "1"]);
+    assert!(result.status.success(), "{:?}", result);
+    server.join().unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"hello");
+    let listing = run(&directory, &["list"]);
+    assert!(
+        String::from_utf8(listing.stdout)
+            .unwrap()
+            .contains("已完成")
+    );
+}

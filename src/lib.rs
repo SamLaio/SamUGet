@@ -1,0 +1,599 @@
+use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Parser, Subcommand};
+use reqwest::{Url, blocking::Client};
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+mod aria2;
+mod aria2_rpc;
+mod desktop;
+mod destination;
+#[cfg(windows)]
+mod drop_target;
+mod filename;
+mod floating;
+mod toolbar;
+
+#[derive(Parser)]
+#[command(version = env!("CARGO_PKG_VERSION").trim_end_matches(".0"), about = "SamUGet 下載管理器")]
+struct Args {
+    #[arg(long, global = true, help = "任務資料目錄")]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// 將 HTTP 或 HTTPS 網址加入佇列
+    Add {
+        url: Url,
+        output: PathBuf,
+        #[arg(long, help = "建立後立即下載")]
+        start: bool,
+        #[arg(long, conflicts_with = "start")]
+        queue: bool,
+    },
+    /// 依來源檔名建立下載任務，支援磁力連結與種子檔
+    AddTo {
+        url: Url,
+        folder: PathBuf,
+        #[arg(long, help = "建立後立即下載")]
+        start: bool,
+        #[arg(long, conflicts_with = "start")]
+        queue: bool,
+    },
+    /// 列出任務與狀態
+    List,
+    /// 清除已完成任務的紀錄，保留下載檔案
+    ClearCompleted,
+    /// 刪除單一任務的紀錄與它的未完成暫存檔。
+    Delete { id: usize },
+    #[command(skip)]
+    Resolve {
+        conflict: destination::Conflict,
+        choice: destination::Choice,
+    },
+    /// 將待下載任務排入桌面程式的自動下載佇列
+    Queue { id: usize },
+    /// 移動排隊中的任務到另一個任務之前或之後
+    Reorder {
+        id: usize,
+        target: usize,
+        #[arg(long)]
+        after: bool,
+    },
+    /// 下載指定任務
+    Run { id: usize },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Task {
+    url: String,
+    output: PathBuf,
+    completed: bool,
+    #[serde(default)]
+    external: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queued_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    staging: Option<String>,
+    #[serde(default)]
+    staged: bool,
+    #[serde(default)]
+    overwrite: bool,
+    #[serde(default)]
+    deleted: bool,
+}
+
+pub fn run_desktop(data_dir: Option<PathBuf>) -> Result<()> {
+    desktop::open(data_directory(data_dir)?)
+}
+
+fn data_directory(path: Option<PathBuf>) -> Result<PathBuf> {
+    let directory = path
+        .map_or_else(
+            || dirs::data_local_dir().map(|path| path.join("SamUGet")),
+            Some,
+        )
+        .context("找不到本機應用程式資料目錄，請指定 --data-dir")?;
+    fs::create_dir_all(&directory)?;
+    Ok(directory)
+}
+
+pub fn run_cli() -> Result<()> {
+    let Args { data_dir, command } = Args::parse();
+    let directory = data_directory(data_dir)?;
+    let state = directory.join("tasks.json");
+    if matches!(command, Command::List) {
+        for (index, task) in load(&state)?.iter().enumerate() {
+            if task.deleted {
+                continue;
+            }
+            let status = if task.completed {
+                "已完成"
+            } else if task.queued_at.is_some() {
+                "排隊中"
+            } else {
+                "待下載"
+            };
+            println!("{}\t{status}\t{}", index + 1, task.output.display());
+        }
+        return Ok(());
+    }
+    println!("{}", execute(&directory, command, None)?);
+    Ok(())
+}
+
+#[derive(Default)]
+struct TransferControl {
+    task_id: AtomicUsize,
+    paused: AtomicBool,
+    pause_acknowledged: AtomicBool,
+    cancelled: AtomicBool,
+    percent: AtomicU8,
+}
+
+impl TransferControl {
+    fn percent(&self) -> Option<u8> {
+        self.percent.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    fn report_progress(&self, completed: u64, total: u64) {
+        if total > 0 {
+            let percent = ((u128::from(completed) * 100 / u128::from(total)).min(99)) as u8;
+            self.percent.store(percent + 1, Ordering::Relaxed);
+        }
+    }
+    fn task_id(&self) -> Option<usize> {
+        let id = self.task_id.load(Ordering::Relaxed);
+        (id != 0).then_some(id)
+    }
+    fn paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+    fn pause(&self, paused: bool) {
+        if !paused {
+            self.pause_acknowledged.store(false, Ordering::Relaxed);
+        }
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+    fn acknowledge_pause(&self, paused: bool) {
+        self.pause_acknowledged.store(paused, Ordering::Relaxed);
+    }
+    fn holds_slot(&self) -> bool {
+        !self.paused() || !self.pause_acknowledged.load(Ordering::Relaxed)
+    }
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    fn wait_until_running(&self) -> Result<()> {
+        while self.paused() && !self.cancelled() {
+            self.acknowledge_pause(true);
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        ensure!(!self.cancelled(), "下載已停止");
+        Ok(())
+    }
+}
+
+fn execute(
+    directory: &Path,
+    command: Command,
+    control: Option<&TransferControl>,
+) -> Result<String> {
+    let command = match command {
+        Command::AddTo {
+            url,
+            folder,
+            start,
+            queue,
+        } => {
+            let name = match url.scheme() {
+                "http" | "https" => filename::resolve(&url)?,
+                "magnet" => url
+                    .query_pairs()
+                    .find(|(key, _)| key == "dn")
+                    .and_then(|(_, name)| filename::safe_name(&name))
+                    .unwrap_or_else(|| "磁力連結".into()),
+                "file" | "ftp" | "sftp" => filename::suggested_name(None, &url),
+                _ => bail!("下載來源類型不支援"),
+            };
+            Command::Add {
+                url,
+                output: folder.join(name),
+                start,
+                queue,
+            }
+        }
+        command => command,
+    };
+    let state = directory.join("tasks.json");
+    let state_lock_path = directory.join("tasks.lock");
+    let lock = lock_file(&state_lock_path)?;
+    lock.lock()?;
+    let mut tasks = load(&state)?;
+    let id = match command {
+        Command::Add {
+            url,
+            output,
+            start,
+            queue,
+        } => {
+            let external = aria2::required(&url, &output)?;
+            let check_name = !external || matches!(url.scheme(), "ftp" | "sftp");
+            let output = std::path::absolute(output)?;
+            ensure!(output.file_name().is_some(), "請指定輸出檔名");
+            if let Some(folder) = output.parent() {
+                save(&directory.join("last-download-folder.json"), folder)?;
+            }
+            let request = destination::Source::Add {
+                url: url.into(),
+                start,
+                queue,
+            };
+            let output = destination::choose(&tasks, output, request.clone(), None, check_name)?;
+            tasks.push(new_task(request, output, external, &tasks, false));
+            save(&state, &tasks)?;
+            if queue {
+                return Ok(format!("任務 {} 已排入下載佇列", tasks.len()));
+            }
+            if !start {
+                return Ok(format!("已建立任務 {}", tasks.len()));
+            }
+            tasks.len()
+        }
+        Command::ClearCompleted => {
+            let transfers = lock_file(&directory.join("transfers.lock"))?;
+            transfers
+                .try_lock()
+                .context("請等下載任務停止後再清除已完成任務")?;
+            let folder_file = directory.join("last-download-folder.json");
+            if !folder_file.exists()
+                && let Some(folder) = tasks.last().and_then(|task| task.output.parent())
+            {
+                save(&folder_file, folder)?;
+            }
+            let removed = tasks.iter().filter(|task| task.completed).count();
+            let count = tasks.len();
+            tasks.retain(|task| !task.completed && !task.deleted);
+            if tasks.len() != count {
+                save(&state, &tasks)?;
+            }
+            return Ok(format!("已清除 {removed} 個已完成任務"));
+        }
+        Command::Delete { id } => {
+            let task = tasks
+                .get_mut(id.checked_sub(1).context("找不到指定的任務")?)
+                .filter(|task| !task.deleted)
+                .context("找不到指定的任務")?;
+            let lease = output_lease(directory, &task.output)?;
+            if !task.completed {
+                destination::remove_staging(task)?;
+            }
+            *task = Task::removed();
+            save(&state, &tasks)?;
+            drop(lease);
+            return Ok(format!("已刪除任務 {id}"));
+        }
+        Command::Resolve { conflict, choice } => match conflict.source {
+            source @ destination::Source::Add { .. } => {
+                let output = destination::choose(
+                    &tasks,
+                    conflict.path,
+                    source.clone(),
+                    Some(&choice),
+                    true,
+                )?;
+                let destination::Source::Add { url, start, queue } = &source else {
+                    unreachable!()
+                };
+                let external = matches!(Url::parse(url)?.scheme(), "ftp" | "sftp");
+                let queue = *queue;
+                let start = *start;
+                tasks.push(new_task(
+                    source,
+                    output,
+                    external,
+                    &tasks,
+                    choice.replaces(),
+                ));
+                save(&state, &tasks)?;
+                if !start {
+                    return Ok(added_message(tasks.len(), queue));
+                }
+                tasks.len()
+            }
+            destination::Source::Run { id } => {
+                let task = tasks
+                    .get(id - 1)
+                    .filter(|task| !task.deleted && !task.completed)
+                    .context("找不到指定的任務")?;
+                let _lease = output_lease(directory, &task.output)?;
+                let output = destination::choose(
+                    &tasks,
+                    conflict.path,
+                    destination::Source::Run { id },
+                    Some(&choice),
+                    true,
+                )?;
+                tasks[id - 1].output = output;
+                tasks[id - 1].overwrite = choice.replaces();
+                if !tasks[id - 1].staged {
+                    tasks[id - 1].queued_at = Some(next_queue_position(&tasks));
+                    save(&state, &tasks)?;
+                    return Ok(format!("任務 {id} 已更新檔名並排入下載佇列"));
+                }
+                save(&state, &tasks)?;
+                id
+            }
+            destination::Source::Publish { id, entry } => {
+                let task = tasks
+                    .get(id - 1)
+                    .filter(|task| !task.deleted && !task.completed && task.staged)
+                    .context("找不到待儲存的下載資料")?;
+                let _lease = output_lease(directory, &task.output)?;
+                let output = destination::choose(
+                    &tasks,
+                    conflict.path,
+                    destination::Source::Publish {
+                        id,
+                        entry: entry.clone(),
+                    },
+                    Some(&choice),
+                    true,
+                )?;
+                destination::publish_entry(task, &entry, &output, choice.replaces())?;
+                id
+            }
+        },
+        Command::Run { id } => id,
+        Command::Queue { id } => {
+            let position = next_queue_position(&tasks);
+            let task = id
+                .checked_sub(1)
+                .and_then(|index| tasks.get_mut(index))
+                .filter(|task| !task.deleted)
+                .context("找不到指定的任務")?;
+            ensure!(!task.completed, "任務已完成");
+            if task.queued_at.is_none() {
+                task.queued_at = Some(position);
+                save(&state, &tasks)?;
+            }
+            return Ok(format!("任務 {id} 已排入下載佇列"));
+        }
+        Command::Reorder { id, target, after } => {
+            if id == target {
+                return Ok("下載順序維持原狀".into());
+            }
+            let mut queued: Vec<_> = tasks
+                .iter()
+                .enumerate()
+                .filter_map(|(index, task)| (!task.completed).then_some((task.queued_at?, index)))
+                .collect();
+            queued.sort_unstable();
+            let from = queued
+                .iter()
+                .position(|&(_, index)| index + 1 == id)
+                .context("只能移動排隊中的任務")?;
+            let moved = queued.remove(from);
+            let to = queued
+                .iter()
+                .position(|&(_, index)| index + 1 == target)
+                .context("目標任務已離開佇列，請在清單更新後再調整")?;
+            queued.insert(to + usize::from(after), moved);
+            for (order, (_, index)) in queued.into_iter().enumerate() {
+                tasks[index].queued_at = Some(order as u64 + 1);
+            }
+            save(&state, &tasks)?;
+            return Ok("已更新下載順序".into());
+        }
+        Command::List | Command::AddTo { .. } => unreachable!(),
+    };
+    let task = id
+        .checked_sub(1)
+        .and_then(|index| tasks.get_mut(index))
+        .filter(|task| !task.deleted)
+        .context("找不到指定的任務")?;
+    ensure!(!task.completed, "任務已完成");
+    let was_queued = task.queued_at.take().is_some();
+    let task = task.clone();
+    if was_queued {
+        save(&state, &tasks)?;
+    }
+    let transfers = lock_file(&directory.join("transfers.lock"))?;
+    transfers.try_lock_shared().context("目前無法開始下載")?;
+    let _output_lock = output_lease(directory, &task.output)?;
+    if destination::single_file(&task) && !task.overwrite && destination::exists(&task.output) {
+        return Err(destination::Conflict {
+            path: task.output,
+            source: destination::Source::Run { id },
+        }
+        .into());
+    }
+    let mut task = task;
+    let stage = destination::prepare_staging(&mut task)?;
+    tasks[id - 1].staging.clone_from(&task.staging);
+    save(&state, &tasks)?;
+    drop(lock);
+    if let Some(control) = control {
+        control.wait_until_running()?;
+        control.task_id.store(id, Ordering::Relaxed);
+    }
+    if !task.staged {
+        let transfer = if task.external {
+            aria2::download(&task, &stage, directory, id, control)
+        } else {
+            download(&task, &stage, control)
+        };
+        if let Err(error) = transfer {
+            bail!("任務 {id} 已保留，下載失敗：{error}");
+        }
+    }
+    if let Some(control) = control {
+        control.wait_until_running()?;
+    }
+    let lock = lock_file(&state_lock_path)?;
+    lock.lock()?;
+    let mut tasks = load(&state)?;
+    let record = tasks.get_mut(id - 1).context("找不到下載完成的任務")?;
+    ensure!(
+        record.url == task.url && record.output == task.output,
+        "任務已變更，無法更新狀態"
+    );
+    record.staged = true;
+    save(&state, &tasks)?;
+    let record = &mut tasks[id - 1];
+    destination::publish(record, id)?;
+    record.completed = true;
+    record.staged = false;
+    record.staging = None;
+    save(&state, &tasks)?;
+    let _ = fs::remove_dir(stage);
+    Ok(format!("任務 {id} 已完成"))
+}
+
+impl Task {
+    fn removed() -> Self {
+        Self {
+            url: String::new(),
+            output: PathBuf::new(),
+            completed: false,
+            external: false,
+            queued_at: None,
+            staging: None,
+            staged: false,
+            overwrite: false,
+            deleted: true,
+        }
+    }
+}
+
+fn added_message(id: usize, queue: bool) -> String {
+    if queue {
+        format!("任務 {id} 已排入下載佇列")
+    } else {
+        format!("已建立任務 {id}")
+    }
+}
+
+fn new_task(
+    source: destination::Source,
+    output: PathBuf,
+    external: bool,
+    tasks: &[Task],
+    overwrite: bool,
+) -> Task {
+    let destination::Source::Add { url, queue, .. } = source else {
+        unreachable!()
+    };
+    Task {
+        url,
+        output,
+        completed: false,
+        external,
+        queued_at: queue.then(|| next_queue_position(tasks)),
+        staging: None,
+        staged: false,
+        overwrite,
+        deleted: false,
+    }
+}
+
+fn output_lease(directory: &Path, output: &Path) -> Result<File> {
+    let mut key = DefaultHasher::new();
+    if cfg!(windows) {
+        output.to_string_lossy().to_lowercase().hash(&mut key);
+    } else {
+        output.hash(&mut key);
+    }
+    let lock = lock_file(&directory.join(format!("output-{:016x}.lock", key.finish())))?;
+    lock.try_lock().context("已有任務正在下載到同一個位置")?;
+    Ok(lock)
+}
+
+fn next_queue_position(tasks: &[Task]) -> u64 {
+    tasks
+        .iter()
+        .filter_map(|task| task.queued_at)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+fn lock_file(path: &Path) -> io::Result<File> {
+    File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+}
+
+fn load(path: &Path) -> Result<Vec<Task>> {
+    match File::open(path) {
+        Ok(file) => serde_json::from_reader(file).context("無法讀取任務資料"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn save<T: Serialize + ?Sized>(path: &Path, data: &T) -> Result<()> {
+    let mut file = NamedTempFile::new_in(path.parent().context("缺少資料目錄")?)?;
+    serde_json::to_writer(file.as_file_mut(), data)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Result<()> {
+    let mut output = File::create(stage.join(destination::PAYLOAD))?;
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .build()?;
+    let response = client
+        .get(&task.url)
+        .send()
+        .map_err(reqwest::Error::without_url)?;
+    if response.status() != reqwest::StatusCode::OK {
+        bail!("下載伺服器回傳 HTTP {}", response.status());
+    }
+    let mut response = response;
+    let length = response.content_length();
+    if let (Some(control), Some(total)) = (control, length) {
+        control.report_progress(0, total);
+    }
+    let mut written = 0;
+    let mut buffer = [0; 32 * 1024];
+    loop {
+        if let Some(control) = control {
+            control.wait_until_running()?;
+        }
+        let read = response.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        output.write_all(&buffer[..read])?;
+        written += read as u64;
+        if let (Some(control), Some(total)) = (control, length) {
+            control.report_progress(written, total);
+        }
+    }
+    ensure!(
+        length.is_none_or(|expected| expected == written),
+        "下載長度不符"
+    );
+    output.sync_all()?;
+    Ok(())
+}
