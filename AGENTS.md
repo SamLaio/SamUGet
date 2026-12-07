@@ -20,7 +20,7 @@ Windows 桌面介面參照 uGet 2.2.3 的配置與操作流程。上方工具列
 
 ## 文件分工
 
-- README 說明產品功能、安裝與使用。開發、建置、測試與簽章文件使用 `docs/development.md`。
+- README 的二級標題固定依序為「簡介」、「安裝」、「使用」、「參考專案」。「使用」應分別說明視窗版與命令列版，並提供可執行的命令範例。開發、建置、測試與簽章文件使用 `docs/development.md`。
 - 在根目錄維護 `CHANGELOG.md`。版本紀錄與發行說明使用「版本、日期、新增／修改／刪除內容」格式，只記錄已完成的具體變更。測試紀錄、內部作業與待辦事項另存。
 - 發行說明從該版 CHANGELOG 整理，並保留 CHANGELOG 隨原始碼追蹤。
 
@@ -51,6 +51,8 @@ Windows 桌面介面參照 uGet 2.2.3 的配置與操作流程。上方工具列
 ## Release 輸出慣例
 
 Windows EXE 的交付路徑固定為 `release/<產品版號>/samuget.exe`。依 [開發文件](docs/development.md#windows-exe-建置)建置並將 Cargo 產物複製到該路徑。從交付路徑執行驗收並提供檔案連結。ZIP 與 `release-notes.md` 也放在同一版本目錄。ZIP 應含已驗證的 EXE、授權及執行需要的檔案，並核對包內 EXE 與交付版本的 SHA-256。建置目錄及本機打包產物排除於 Git。
+
+每個 GitHub Release 都應同時附上可單獨下載的圖形介面版 `samuget.exe` 和完整套件 `SamUGet-<產品版號>-windows-x64.zip`。發布前確認獨立 EXE 與 ZIP 內的 `samuget.exe` 的 SHA-256 一致。
 
 Windows x64 交付版將 aria2 嵌入 SamUGet 執行檔，驗收時在同目錄沒有獨立 `aria2c.exe` 的情況下測試 BT。保留 aria2 的授權與來源資訊。
 

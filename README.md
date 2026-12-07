@@ -17,11 +17,29 @@ Windows x64 版內建 aria2，可直接執行。
 
 ## 使用
 
+### 視窗版
+
+![SamUGet 主視窗，左側是任務分類，上方是工具列，中間是下載清單](docs/screenshots/task-list.png)
+
 1. 點選工具列的「新增下載」，貼上網址或磁力連結，也可用「選擇檔案」加入本機種子檔或 Metalink。
 2. 指定儲存資料夾。勾選「建立後立即下載」後按「加入佇列」，或稍後從清單選取任務並按「開始下載」。
 3. 在「設定」調整同時下載數量。超過上限的任務會排隊，拖曳排隊任務可調整啟動順序。
 
+![新增下載對話框，可輸入網址、選擇檔案與儲存資料夾，並勾選立即下載](docs/screenshots/add-download.png)
+
 也可將瀏覽器連結或種子檔拖到浮動圖示來新增任務。滑鼠移到圖示上可查看各未完成任務的進度。下載完成後，選取任務並點選「開啟檔案位置」，即可在檔案總管找到檔案。
+
+### 命令列版
+
+解壓縮完整套件，在包含 `samuget-cli.exe` 的資料夾開啟 PowerShell。將範例網址換成要下載的網址，並指定儲存資料夾。命令列版與視窗版共用任務清單。
+
+```powershell
+.\samuget-cli.exe add-to "https://example.com/file.zip" ".\downloads"
+.\samuget-cli.exe list
+.\samuget-cli.exe run 1
+```
+
+`add-to` 建立任務，`list` 顯示任務編號與狀態。`run 1` 會開始任務 1，請將 `1` 換成清單中要下載的任務編號。新增時可在 `add-to` 的命令末尾加上 `--start`，直接開始下載。執行 `.\samuget-cli.exe --help` 可查看其他命令。
 
 ## 參考專案
 
