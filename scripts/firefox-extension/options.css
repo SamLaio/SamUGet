@@ -1,0 +1,26 @@
+:root {
+    color-scheme: light dark;
+    font: 16px system-ui, sans-serif;
+}
+
+main {
+    max-width: 36rem;
+    margin: 8vh auto;
+    padding: 0 1rem;
+}
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.35rem;
+}
+
+#pairing-code, button {
+    font: inherit;
+    padding: 0.45rem 0.65rem;
+}
+
+#pairing-code {
+    flex: 1;
+}

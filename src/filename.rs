@@ -9,6 +9,19 @@ pub(super) fn resolve(url: &Url) -> Result<String> {
         matches!(url.scheme(), "http" | "https"),
         "請使用 HTTP 或 HTTPS 網址"
     );
+    // A signed link can authorize only one request. Use its supplied name without probing it.
+    let mut signed = false;
+    let mut name = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "sign" | "signature" if !value.is_empty() => signed = true,
+            "name" if name.is_none() => name = safe_name(&value),
+            _ => {}
+        }
+    }
+    if signed && let Some(name) = name {
+        return Ok(name);
+    }
     let response = Client::builder()
         .timeout(Duration::from_secs(15))
         .build()?

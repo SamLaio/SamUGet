@@ -10,8 +10,9 @@ SamUGet 採 [GPLv3 授權](LICENSE)。
 
 Windows x64 版內建 aria2，可直接執行。
 
-- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2/samuget.exe)，雙擊開啟。
-- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.2/SamUGet-0.2-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具 `samuget-cli.exe`、Firefox 和 Chrome 共用的油猴腳本與授權文件。
+- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/samuget.exe)，雙擊開啟。
+- **命令列版**　下載 [samuget-cli.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/samuget-cli.exe)，在 PowerShell 執行。
+- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-0.2.1-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具、Firefox 和 Chrome 共用的油猴腳本與授權文件。
 
 各版本請見 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases)。
 
@@ -43,6 +44,16 @@ Firefox 和 Chrome 共用同一支腳本。配對和傳送網址都從 Tampermon
 4. **傳送下載**　保持 SamUGet 開啟。在瀏覽器的油猴選單選「傳送目前網址到 SamUGet」。網址會帶入 SamUGet 的「新增下載」，確認儲存位置後即可建立任務。
 
 Chrome 138 以上請在 `chrome://extensions` 開啟 Tampermonkey 的「詳細資料」，啟用「允許使用者指令碼」。 [Tampermonkey 說明](https://www.tampermonkey.net/faq.php?locale=en&q=Q209)
+
+### Firefox 擴充功能
+
+SamUGet 0.2.1 的 Firefox 擴充功能可接手瀏覽器下載，也可從右鍵選單傳送連結。正式安裝檔請見 [GitHub v0.2.1 發行頁](https://github.com/SamLaio/SamUGet/releases/tag/v0.2.1)。
+
+1. 下載 [SamUGet-Firefox-0.2.9.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-Firefox-0.2.9.xpi)。在 Firefox 開啟 `about:addons`，從齒輪選單選「從檔案安裝附加元件」，選取該檔案。
+2. 在 SamUGet「設定」複製配對碼，開啟 Firefox 工具列的 SamUGet 擴充功能，貼上配對碼並按「測試連線」，確認成功後儲存。
+3. 保持 SamUGet 開啟。需要瀏覽器驗證的下載網址可加入 SamUGet「設定 → 下載略過清單」，讓 Firefox 照常下載。預設清單為空白。
+
+[Firefox 擴充功能使用說明](docs/firefox-download-handoff.md)
 
 ### 命令列版
 

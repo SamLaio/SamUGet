@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow};
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily, Panel};
 use serde::{Deserialize, Serialize};
 
-use crate::browser_inbox::BrowserInbox;
+use crate::browser_inbox::{BrowserDownload, BrowserInbox};
 use crate::destination::{Choice, Conflict, Source};
 use crate::floating::{ActiveTask, Floating, Menu, Progress};
 use crate::toolbar::Action;
@@ -110,9 +110,12 @@ pub(super) fn open(directory: PathBuf, source: Option<String>) -> Result<()> {
                 add_positioned_height: None,
                 start_immediately: false,
                 url: String::new(),
+                browser_download: None,
+                browser_headers: VecDeque::new(),
                 output: String::new(),
                 add_error: None,
                 settings_limit: None,
+                bypass_input: None,
                 conflicts: VecDeque::new(),
                 conflict_choice: ConflictChoice::Number,
                 conflict_name: None,
@@ -162,9 +165,12 @@ struct Desktop {
     add_positioned_height: Option<f32>,
     start_immediately: bool,
     url: String,
+    browser_download: Option<BrowserDownload>,
+    browser_headers: VecDeque<(String, reqwest::header::HeaderMap)>,
     output: String,
     add_error: Option<String>,
     settings_limit: Option<String>,
+    bypass_input: Option<String>,
     conflicts: VecDeque<Conflict>,
     conflict_choice: ConflictChoice,
     conflict_name: Option<String>,
@@ -220,6 +226,7 @@ impl Desktop {
         if let Some(source) = source {
             self.url = source;
         }
+        self.browser_download = None;
         self.add_cursor = crate::floating::cursor_position();
         self.add_positioned_height = None;
         self.adding = true;
@@ -237,7 +244,22 @@ impl Desktop {
         let directory = self.directory.clone();
         let context = context.clone();
         let (sender, receiver) = mpsc::channel();
-        let control = Arc::new(crate::TransferControl::default());
+        let browser_headers = match &command {
+            Command::Run { id } => id
+                .checked_sub(1)
+                .and_then(|index| self.tasks.get(index))
+                .and_then(|task| {
+                    self.browser_headers
+                        .iter()
+                        .find(|(url, _)| *url == task.url)
+                })
+                .cloned(),
+            _ => None,
+        };
+        let control = Arc::new(crate::TransferControl {
+            browser_headers,
+            ..Default::default()
+        });
         self.workers.push(Worker {
             result: receiver,
             control: control.clone(),
@@ -526,9 +548,10 @@ impl eframe::App for Desktop {
         if !self.adding
             && !self.exiting
             && let Ok(inbox) = &self.browser_inbox
-            && let Ok(source) = inbox.urls.try_recv()
+            && let Ok(download) = inbox.urls.try_recv()
         {
-            self.open_add(context, Some(source));
+            self.open_add(context, Some(download.source.clone()));
+            self.browser_download = Some(download);
             if context.input(|input| input.viewport().visible() == Some(false)) {
                 context.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 context.request_repaint();
@@ -1009,6 +1032,21 @@ impl eframe::App for Desktop {
                     if confirmed {
                         match source_url(self.url.trim().trim_matches('"')) {
                             Ok(url) if !self.output.trim().is_empty() => {
+                                let mut referer = None;
+                                if let Some(download) = self.browser_download.take()
+                                    && download.source == self.url.trim()
+                                {
+                                    referer = download.referer;
+                                    if !download.headers.is_empty() {
+                                        self.browser_headers
+                                            .retain(|(source, _)| source != url.as_str());
+                                        if self.browser_headers.len() == 32 {
+                                            self.browser_headers.pop_front();
+                                        }
+                                        self.browser_headers
+                                            .push_back((url.to_string(), download.headers));
+                                    }
+                                }
                                 self.start(
                                     &context,
                                     Command::AddTo {
@@ -1016,6 +1054,7 @@ impl eframe::App for Desktop {
                                         folder: self.output.trim().into(),
                                         start: false,
                                         queue: self.start_immediately,
+                                        referer,
                                     },
                                 );
                                 self.adding = false;
@@ -1078,6 +1117,29 @@ impl eframe::App for Desktop {
                             ui.label(format!("油猴連線：{error:#}"));
                         }
                     });
+                    if let Ok(inbox) = &self.browser_inbox {
+                        egui::CollapsingHeader::new("下載略過清單").show(ui, |ui| {
+                            let bypass =
+                                self.bypass_input.get_or_insert_with(|| inbox.bypass_text());
+                            ui.label("每行一個主機名稱或網址，符合時交由瀏覽器下載。");
+                            ui.add(
+                                egui::TextEdit::multiline(bypass)
+                                    .desired_width(310.)
+                                    .desired_rows(4),
+                            );
+                            if ui.button("儲存略過清單").clicked() {
+                                match inbox.save_bypass(&self.directory, bypass) {
+                                    Ok(()) => {
+                                        *bypass = inbox.bypass_text();
+                                        self.status = "已儲存下載略過清單".into();
+                                    }
+                                    Err(error) => {
+                                        self.status = format!("無法儲存略過清單：{error}")
+                                    }
+                                }
+                            }
+                        });
+                    }
                     #[cfg(windows)]
                     {
                         let mut enabled = self.tray.is_some();
@@ -1096,6 +1158,9 @@ impl eframe::App for Desktop {
                     }
                 });
             self.settings_limit = (open && saved.is_none()).then_some(input);
+            if self.settings_limit.is_none() {
+                self.bypass_input = None;
+            }
             if let Some(limit) = saved {
                 self.positions.download_limit = limit;
                 self.save_positions();

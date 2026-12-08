@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "傳送到 SamUGet",
+  "description": "將 Firefox 的 HTTP／HTTPS 下載或右鍵選取的網址送到 SamUGet。",
+  "version": "0.2.9",
+  "permissions": ["downloads", "menus", "storage", "webRequest", "webRequestBlocking"],
+  "host_permissions": ["http://127.0.0.1/*", "https://d1.wcdn.date/*"],
+  "background": { "scripts": ["background.js"] },
+  "action": { "default_title": "SamUGet 配對設定" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "send-to-samuget@samlaio.github.io",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  }
+}

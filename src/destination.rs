@@ -15,6 +15,7 @@ const STAGING_PREFIX: &str = ".samuget-partial-";
 pub(super) enum Source {
     Add {
         url: String,
+        referer: Option<String>,
         start: bool,
         queue: bool,
     },
@@ -316,6 +317,7 @@ mod tests {
 
     fn task(output: PathBuf) -> Task {
         Task {
+            referer: None,
             url: "https://example.invalid/file.zip".into(),
             output,
             deleted: false,

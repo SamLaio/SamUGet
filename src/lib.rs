@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
 use reqwest::{Url, blocking::Client};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ enum Command {
     Add {
         url: Url,
         output: PathBuf,
+        #[arg(skip)]
+        referer: Option<String>,
         #[arg(long, help = "建立後立即下載")]
         start: bool,
         #[arg(long, conflicts_with = "start")]
@@ -48,6 +50,8 @@ enum Command {
     AddTo {
         url: Url,
         folder: PathBuf,
+        #[arg(skip)]
+        referer: Option<String>,
         #[arg(long, help = "建立後立即下載")]
         start: bool,
         #[arg(long, conflicts_with = "start")]
@@ -81,6 +85,8 @@ enum Command {
 struct Task {
     url: String,
     output: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    referer: Option<String>,
     completed: bool,
     #[serde(default)]
     external: bool,
@@ -151,6 +157,7 @@ pub fn run_cli() -> Result<()> {
 
 #[derive(Default)]
 struct TransferControl {
+    browser_headers: Option<(String, reqwest::header::HeaderMap)>,
     task_id: AtomicUsize,
     paused: AtomicBool,
     pause_acknowledged: AtomicBool,
@@ -214,6 +221,7 @@ fn execute(
         Command::AddTo {
             url,
             folder,
+            referer,
             start,
             queue,
         } => {
@@ -230,6 +238,7 @@ fn execute(
             Command::Add {
                 url,
                 output: folder.join(name),
+                referer,
                 start,
                 queue,
             }
@@ -245,6 +254,7 @@ fn execute(
         Command::Add {
             url,
             output,
+            referer,
             start,
             queue,
         } => {
@@ -257,6 +267,7 @@ fn execute(
             }
             let request = destination::Source::Add {
                 url: url.into(),
+                referer,
                 start,
                 queue,
             };
@@ -313,7 +324,10 @@ fn execute(
                     Some(&choice),
                     true,
                 )?;
-                let destination::Source::Add { url, start, queue } = &source else {
+                let destination::Source::Add {
+                    url, start, queue, ..
+                } = &source
+                else {
                     unreachable!()
                 };
                 let external = matches!(Url::parse(url)?.scheme(), "ftp" | "sftp");
@@ -486,6 +500,7 @@ impl Task {
         Self {
             url: String::new(),
             output: PathBuf::new(),
+            referer: None,
             completed: false,
             external: false,
             queued_at: None,
@@ -512,12 +527,19 @@ fn new_task(
     tasks: &[Task],
     overwrite: bool,
 ) -> Task {
-    let destination::Source::Add { url, queue, .. } = source else {
+    let destination::Source::Add {
+        url,
+        referer,
+        queue,
+        ..
+    } = source
+    else {
         unreachable!()
     };
     Task {
         url,
         output,
+        referer,
         completed: false,
         external,
         queued_at: queue.then(|| next_queue_position(tasks)),
@@ -574,17 +596,89 @@ fn save<T: Serialize + ?Sized>(path: &Path, data: &T) -> Result<()> {
     Ok(())
 }
 
-fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Result<()> {
-    let mut output = File::create(stage.join(destination::PAYLOAD))?;
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()?;
-    let response = client
+fn referer_header(value: &str) -> Result<reqwest::header::HeaderValue> {
+    let url = Url::parse(value).map_err(|_| anyhow!("Referer 格式無效"))?;
+    ensure!(
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none(),
+        "Referer 格式無效"
+    );
+    Ok(reqwest::header::HeaderValue::from_str(value)?)
+}
+
+fn download_response(
+    task: &Task,
+    mut headers: reqwest::header::HeaderMap,
+) -> Result<reqwest::blocking::Response> {
+    use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, LOCATION, REFERER, USER_AGENT};
+
+    let client = || Client::builder().connect_timeout(Duration::from_secs(15));
+    if let Some(referer) = &task.referer {
+        headers.insert(REFERER, referer_header(referer)?);
+    }
+    if headers.is_empty() {
+        return Ok(client()
+            .build()?
+            .get(&task.url)
+            .send()
+            .map_err(reqwest::Error::without_url)?);
+    }
+    let mut redirect_headers = HeaderMap::new();
+    for name in [USER_AGENT, ACCEPT, ACCEPT_LANGUAGE] {
+        if let Some(value) = headers.get(&name) {
+            redirect_headers.insert(name, value.clone());
+        }
+    }
+    // The original request gets browser credentials; redirects get only client preferences.
+    let response = client()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
         .get(&task.url)
+        .headers(headers)
         .send()
         .map_err(reqwest::Error::without_url)?;
+    if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+        && let Some(location) = response.headers().get(LOCATION)
+    {
+        let target = response.url().join(location.to_str()?)?;
+        ensure!(
+            matches!(target.scheme(), "http" | "https"),
+            "下載重新導向網址無效"
+        );
+        return Ok(client()
+            .referer(false)
+            .build()?
+            .get(target)
+            .headers(redirect_headers)
+            .send()
+            .map_err(reqwest::Error::without_url)?);
+    }
+    Ok(response)
+}
+
+fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Result<()> {
+    let mut output = File::create(stage.join(destination::PAYLOAD))?;
+    let headers = control
+        .and_then(|control| control.browser_headers.as_ref())
+        .filter(|(url, _)| *url == task.url)
+        .map(|(_, headers)| headers.clone())
+        .unwrap_or_default();
+    let response = download_response(task, headers)?;
     if response.status() != reqwest::StatusCode::OK {
-        bail!("下載伺服器回傳 HTTP {}", response.status());
+        let redirected = Url::parse(&task.url).is_ok_and(|mut url| {
+            url.set_fragment(None);
+            &url != response.url()
+        });
+        let location = if redirected {
+            "轉址後"
+        } else {
+            "原始網址"
+        };
+        let host = response.url().host_str().unwrap_or("未知主機");
+        bail!("{location}（{host}）回傳 HTTP {}", response.status());
     }
     let mut response = response;
     let length = response.content_length();
@@ -613,4 +707,108 @@ fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Res
     );
     output.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod browser_header_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::{TcpListener, TcpStream};
+
+    fn request_headers(stream: &TcpStream) -> Vec<String> {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        BufReader::new(stream)
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|line| !line.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn preserves_client_preferences_without_forwarding_browser_credentials_over_two_redirects() {
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").unwrap();
+        let third = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut task = Task::removed();
+        task.url = format!("http://{}/download", first.local_addr().unwrap());
+        task.referer = Some("https://example.com/".into());
+        let target = format!("http://{}/file", second.local_addr().unwrap());
+        let final_target = format!("http://{}/file", third.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = first.accept().unwrap();
+            let initial = request_headers(&stream);
+            assert!(initial.iter().any(|line| line == "cookie: fixture=browser"));
+            assert!(
+                initial
+                    .iter()
+                    .any(|line| line == "user-agent: fixture-browser")
+            );
+            assert!(
+                initial
+                    .iter()
+                    .any(|line| line == "sec-fetch-mode: navigate")
+            );
+            assert!(
+                initial
+                    .iter()
+                    .any(|line| line == "referer: https://example.com/")
+            );
+            write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ).unwrap();
+            let (mut stream, _) = second.accept().unwrap();
+            let redirected = request_headers(&stream);
+            assert!(
+                redirected
+                    .iter()
+                    .any(|line| line == "user-agent: fixture-browser")
+            );
+            assert!(
+                redirected
+                    .iter()
+                    .any(|line| line == "accept-language: zh-TW")
+            );
+            assert!(!redirected.iter().any(|line| line.starts_with("cookie:")
+                || line.starts_with("referer:")
+                || line.starts_with("sec-fetch-mode:")));
+            write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: {final_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ).unwrap();
+            let (mut stream, _) = third.accept().unwrap();
+            let redirected = request_headers(&stream);
+            assert!(
+                redirected
+                    .iter()
+                    .any(|line| line == "accept: application/zip")
+            );
+            assert!(
+                redirected
+                    .iter()
+                    .any(|line| line == "user-agent: fixture-browser")
+            );
+            assert!(!redirected.iter().any(|line| line.starts_with("cookie:")
+                || line.starts_with("referer:")
+                || line.starts_with("sec-fetch-mode:")));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let mut headers = reqwest::header::HeaderMap::new();
+        for (name, value) in [
+            ("cookie", "fixture=browser"),
+            ("user-agent", "fixture-browser"),
+            ("accept", "application/zip"),
+            ("accept-language", "zh-TW"),
+            ("sec-fetch-mode", "navigate"),
+        ] {
+            headers.insert(name, reqwest::header::HeaderValue::from_static(value));
+        }
+        let response = download_response(&task, headers).unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        server.join().unwrap();
+    }
 }

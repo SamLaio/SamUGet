@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SamUGet 配對設定</title>
+    <link rel="stylesheet" href="options.css">
+    <script src="options.js" defer></script>
+</head>
+<body>
+    <main>
+        <h1>SamUGet 配對設定</h1>
+        <p>在 SamUGet 的「設定」中選擇「複製配對碼」，再貼到這裡。油猴和 Firefox 擴充功能可使用同一組配對碼。</p>
+        <form>
+            <label for="pairing-code">配對碼</label>
+            <div class="controls">
+                <input id="pairing-code" type="password" autocomplete="off" spellcheck="false" required aria-describedby="result">
+            </div>
+            <p><label><input id="auto-takeover" type="checkbox" checked> 自動接手所有網站的 HTTP／HTTPS 下載</label></p>
+            <button type="submit">儲存</button>
+            <button id="test-connection" type="button">測試連線</button>
+        </form>
+        <p id="result" role="status"></p>
+    </main>
+</body>
+</html>

@@ -12,7 +12,7 @@ Windows 桌面介面參照 uGet 2.2.3 的配置與操作流程。上方工具列
 
 雙擊 `samuget.exe` 應直接開啟圖形介面，避免另開命令視窗。命令列入口 `samuget-cli.exe` 和圖形介面共用任務資料與下載邏輯。
 
-目前產品版號為 `0.2`，Cargo 的版本來源為 `Cargo.toml` 中的 `0.2.0`。專案採 GPLv3，授權識別碼為 `GPL-3.0-only`，全文見 `LICENSE`。
+目前產品版號為 `0.2.1`，Cargo 的版本來源為 `Cargo.toml`。專案採 GPLv3，授權識別碼為 `GPL-3.0-only`，全文見 `LICENSE`。
 
 ## 文件語言
 
@@ -50,12 +50,22 @@ Windows 桌面介面參照 uGet 2.2.3 的配置與操作流程。上方工具列
 
 ## Release 輸出慣例
 
-Windows EXE 的交付路徑固定為 `release/<產品版號>/samuget.exe`。依 [開發文件](docs/development.md#windows-exe-建置)建置並將 Cargo 產物複製到該路徑。從交付路徑執行驗收並提供檔案連結。ZIP 與 `release-notes.md` 也放在同一版本目錄。ZIP 應含已驗證的 EXE、授權及執行需要的檔案，並核對包內 EXE 與交付版本的 SHA-256。建置目錄及本機打包產物排除於 Git。
+交付檔與 `release-notes.md` 放在 `release/<產品版號>/`。依 [開發文件](docs/development.md#windows-exe-建置)建置，將 Cargo 產物複製到該目錄，從交付路徑驗收並提供檔案連結。建置目錄及本機打包產物排除於 Git。
 
-每個 GitHub Release 都應同時附上可單獨下載的圖形介面版 `samuget.exe` 和完整套件 `SamUGet-<產品版號>-windows-x64.zip`。發布前確認獨立 EXE 與 ZIP 內的 `samuget.exe` 的 SHA-256 一致。
+每個 GitHub Release 都須分別附上以下可單獨下載的檔案。
+
+- 圖形介面版 `samuget.exe`。
+- 命令列版 `samuget-cli.exe`。
+- Windows x64 完整套件 `SamUGet-<產品版號>-windows-x64.zip`，包含兩個 EXE、共用油猴腳本、授權及執行所需檔案。
+- Firefox 擴充功能暫用套件 `SamUGet-Firefox-<擴充功能版號>.zip`。
+- 使用者已確認該版 Firefox ZIP 且 Mozilla 已完成簽署時，附上對應的正式安裝檔 `SamUGet-Firefox-<擴充功能版號>.xpi`。若當時仍待確認或簽署，待兩項完成後補上同一 GitHub Release。
+
+發布前核對兩個獨立 EXE 各自與 Windows ZIP 內對應檔案的 SHA-256 一致。Firefox ZIP 與 XPI 各自獨立上傳。Firefox 擴充功能版號以其 `manifest.json` 為準。
 
 Windows x64 交付版將 aria2 嵌入 SamUGet 執行檔，驗收時在同目錄沒有獨立 `aria2c.exe` 的情況下測試 BT。保留 aria2 的授權與來源資訊。
 
 ## 簽章設定慣例
+
+Firefox 擴充功能每次改版先產出未簽署的暫用 ZIP，交由使用者驗收。只有使用者針對該版 ZIP 明確確認後，才向 Mozilla 送簽並產出正式安裝用的 XPI。
 
 Windows Authenticode 簽章需求待確認。若日後啟用，開發文件只記錄憑證來源與讀取方式，私鑰及密碼留在本機秘密儲存。

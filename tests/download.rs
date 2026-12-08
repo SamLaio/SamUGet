@@ -78,7 +78,7 @@ fn can_add_and_finish_another_task_while_a_transfer_is_open() {
     );
 }
 
-fn read_request(socket: &mut std::net::TcpStream) {
+fn read_request(socket: &mut std::net::TcpStream) -> String {
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -88,6 +88,7 @@ fn read_request(socket: &mut std::net::TcpStream) {
         socket.read_exact(&mut byte).unwrap();
         request.push(byte[0]);
     }
+    String::from_utf8(request).unwrap()
 }
 
 fn respond(socket: &mut std::net::TcpStream, body: &str) {
@@ -97,6 +98,54 @@ fn respond(socket: &mut std::net::TcpStream, body: &str) {
         body.len()
     )
     .unwrap();
+}
+
+#[test]
+fn signed_download_with_a_query_filename_uses_only_one_request() {
+    let directory = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let path = "/download?key=a%2Fb&name=%E6%B8%AC%E8%A9%A6+%2B.zip&expiry=9999999999&sign=test";
+    let url = format!("http://{}{path}", listener.local_addr().unwrap());
+    let folder = directory.path().to_str().unwrap();
+
+    let added = run(&directory, &["add-to", &url, folder]);
+    assert!(added.status.success(), "{added:?}");
+    let task_file = directory.path().join("state").join("tasks.json");
+    let mut tasks: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(&task_file).unwrap()).unwrap();
+    let referer = "https://example.com/download-page";
+    tasks[0]["referer"] = serde_json::Value::String(referer.into());
+    fs::write(task_file, serde_json::to_vec(&tasks).unwrap()).unwrap();
+
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "adding a signed task must not access the source"
+    );
+    listener.set_nonblocking(false).unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = read_request(&mut stream);
+        assert_eq!(
+            request.lines().next().unwrap(),
+            format!("GET {path} HTTP/1.1")
+        );
+        assert!(
+            request
+                .lines()
+                .any(|line| line == format!("referer: {referer}"))
+        );
+        respond(&mut stream, "test");
+    });
+
+    let downloaded = run(&directory, &["run", "1"]);
+    assert!(downloaded.status.success(), "{downloaded:?}");
+    server.join().unwrap();
+    assert_eq!(
+        fs::read(directory.path().join("測試 +.zip")).unwrap(),
+        b"test"
+    );
 }
 
 #[test]
