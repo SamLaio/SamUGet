@@ -14,6 +14,8 @@ Windows x64 版內建 aria2，可直接執行。
 - **命令列版**　下載 [samuget-cli.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/samuget-cli.exe)，在 PowerShell 執行。
 - **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-0.2.1-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具、Firefox 和 Chrome 共用的油猴腳本與授權文件。
 
+- **Firefox 擴充功能**　下載 Mozilla 簽署的 [SamUGet-Firefox-0.2.9.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-Firefox-0.2.9.xpi)，依下方 [Firefox 擴充功能安裝與使用](#firefox-擴充功能安裝與使用) 完成安裝與配對。這一版透過 GitHub 發行，尚未上架 Firefox 附加元件商店。
+
 各版本請見 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases)。
 
 ## 使用
@@ -45,13 +47,14 @@ Firefox 和 Chrome 共用同一支腳本。配對和傳送網址都從 Tampermon
 
 Chrome 138 以上請在 `chrome://extensions` 開啟 Tampermonkey 的「詳細資料」，啟用「允許使用者指令碼」。 [Tampermonkey 說明](https://www.tampermonkey.net/faq.php?locale=en&q=Q209)
 
-### Firefox 擴充功能
+### Firefox 擴充功能安裝與使用
 
 SamUGet 0.2.1 的 Firefox 擴充功能可接手瀏覽器下載，也可從右鍵選單傳送連結。正式安裝檔請見 [GitHub v0.2.1 發行頁](https://github.com/SamLaio/SamUGet/releases/tag/v0.2.1)。
 
 1. 下載 [SamUGet-Firefox-0.2.9.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-Firefox-0.2.9.xpi)。在 Firefox 開啟 `about:addons`，從齒輪選單選「從檔案安裝附加元件」，選取該檔案。
 2. 在 SamUGet「設定」複製配對碼，開啟 Firefox 工具列的 SamUGet 擴充功能，貼上配對碼並按「測試連線」，確認成功後儲存。
-3. 保持 SamUGet 開啟。需要瀏覽器驗證的下載網址可加入 SamUGet「設定 → 下載略過清單」，讓 Firefox 照常下載。預設清單為空白。
+3. 保持 SamUGet 開啟，照常在 Firefox 點擊下載連結，擴充功能會自動將支援的下載交給 SamUGet。也可以對連結按右鍵，選擇「傳送到 SamUGet」。
+4. 需要由 Firefox 原生下載的網址，可逐行加入 SamUGet「設定 → 下載略過清單」。預設清單為空白。
 
 [Firefox 擴充功能使用說明](docs/firefox-download-handoff.md)
 
