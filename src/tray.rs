@@ -1,4 +1,7 @@
+use std::cell::Cell;
+
 use anyhow::{Result, anyhow, ensure};
+use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -8,17 +11,27 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     HICON, ICON_SMALL, IDI_APPLICATION, IsIconic, IsWindowVisible, LoadIconW,
     RegisterWindowMessageW, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SendMessageW, SetForegroundWindow,
-    ShowWindow, WM_APP, WM_GETICON, WM_LBUTTONUP, WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE,
+    ShowWindow, WM_APP, WM_GETICON, WM_LBUTTONDBLCLK, WM_NCDESTROY, WM_RBUTTONUP, WM_SHOWWINDOW,
+    WM_SIZE,
 };
 use windows_core::w;
 
 const CALLBACK: u32 = WM_APP + 17;
 const ID: usize = 1;
 
-pub(super) struct Tray(HWND);
+pub(super) struct Tray {
+    window: HWND,
+    callback: Box<Callback>,
+}
+
+struct Callback {
+    context: egui::Context,
+    menu_requested: Cell<bool>,
+    taskbar_created: u32,
+}
 
 impl Tray {
-    pub fn new(window: &impl HasWindowHandle) -> Result<Self> {
+    pub fn new(window: &impl HasWindowHandle, context: &egui::Context) -> Result<Self> {
         let RawWindowHandle::Win32(handle) = window
             .window_handle()
             .map_err(|error| anyhow!("{error}"))?
@@ -28,21 +41,51 @@ impl Tray {
         };
         let hwnd = HWND(handle.hwnd.get() as _);
         unsafe {
-            let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
+            let callback = Box::new(Callback {
+                context: context.clone(),
+                menu_requested: Cell::new(false),
+                taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            });
+            // The box stays at this address until Drop unregisters the subclass.
             ensure!(
-                SetWindowSubclass(hwnd, Some(window_proc), ID, taskbar_created as usize).as_bool(),
+                SetWindowSubclass(
+                    hwnd,
+                    Some(window_proc),
+                    ID,
+                    std::ptr::from_ref(callback.as_ref()) as usize
+                )
+                .as_bool(),
                 "無法啟用最小化到通知欄"
             );
+            Ok(Self {
+                window: hwnd,
+                callback,
+            })
         }
-        Ok(Self(hwnd))
+    }
+
+    pub fn menu_requested(&self) -> bool {
+        self.callback.menu_requested.get()
+    }
+
+    pub fn take_menu_action(
+        &self,
+        can_start: bool,
+        can_pause: bool,
+    ) -> Result<Option<crate::floating::Menu>> {
+        if self.callback.menu_requested.replace(false) {
+            crate::floating::native_menu_for_window(self.window, can_start, can_pause)
+        } else {
+            Ok(None)
+        }
     }
 }
 
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe {
-            let _ = RemoveWindowSubclass(self.0, Some(window_proc), ID);
-            remove_icon(self.0);
+            let _ = RemoveWindowSubclass(self.window, Some(window_proc), ID);
+            remove_icon(self.window);
         }
     }
 }
@@ -53,13 +96,24 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
     _: usize,
-    taskbar_created: usize,
+    callback: usize,
 ) -> LRESULT {
     unsafe {
-        if message == CALLBACK && lparam.0 as u32 == WM_LBUTTONUP {
-            let _ = ShowWindow(window, SW_RESTORE);
-            let _ = SetForegroundWindow(window);
-            remove_icon(window);
+        let callback = &*(callback as *const Callback);
+        let taskbar_created = callback.taskbar_created;
+        if message == CALLBACK {
+            match lparam.0 as u32 {
+                WM_LBUTTONDBLCLK => {
+                    let _ = ShowWindow(window, SW_RESTORE);
+                    let _ = SetForegroundWindow(window);
+                    remove_icon(window);
+                }
+                WM_RBUTTONUP => {
+                    callback.menu_requested.set(true);
+                    callback.context.request_repaint();
+                }
+                _ => {}
+            }
             return LRESULT(0);
         }
         if message == WM_NCDESTROY {
@@ -74,7 +128,7 @@ unsafe extern "system" fn window_proc(
         } else if message == WM_SHOWWINDOW && wparam.0 != 0 {
             remove_icon(window);
         } else if taskbar_created != 0
-            && message == taskbar_created as u32
+            && message == taskbar_created
             && IsIconic(window).as_bool()
             && !IsWindowVisible(window).as_bool()
             && !add_icon(window)

@@ -10,11 +10,11 @@ SamUGet 採 [GPLv3 授權](LICENSE)。
 
 Windows x64 版內建 aria2，可直接執行。
 
-- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/samuget.exe)，雙擊開啟。
-- **命令列版**　下載 [samuget-cli.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/samuget-cli.exe)，在 PowerShell 執行。
-- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-0.2.1-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具、Firefox 和 Chrome 共用的油猴腳本與授權文件。
+- **圖形介面版**　下載 [samuget.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.2/samuget.exe)，雙擊開啟。
+- **命令列版**　下載 [samuget-cli.exe](https://github.com/SamLaio/SamUGet/releases/download/v0.2.2/samuget-cli.exe)，在 PowerShell 執行。
+- **完整套件**　下載 [Windows x64 ZIP](https://github.com/SamLaio/SamUGet/releases/download/v0.2.2/SamUGet-0.2.2-windows-x64.zip)，解壓縮後執行 `samuget.exe`。ZIP 另附命令列工具、Firefox 和 Chrome 共用的油猴腳本與授權文件。
 
-- **Firefox 擴充功能**　下載 Mozilla 簽署的 [SamUGet-Firefox-0.2.9.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-Firefox-0.2.9.xpi)，依下方 [Firefox 擴充功能安裝與使用](#firefox-擴充功能安裝與使用) 完成安裝與配對。這一版透過 GitHub 發行，尚未上架 Firefox 附加元件商店。
+- **Firefox 擴充功能**　下載 Mozilla 簽署的 [SamUGet-Firefox-0.2.10.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.2/SamUGet-Firefox-0.2.10.xpi)，依下方 [Firefox 擴充功能安裝與使用](#firefox-擴充功能安裝與使用) 完成安裝與配對。這一版透過 GitHub 發行，尚未上架 Firefox 附加元件商店。
 
 各版本請見 [GitHub Releases](https://github.com/SamLaio/SamUGet/releases)。
 
@@ -34,7 +34,7 @@ Windows x64 版內建 aria2，可直接執行。
 
 ![浮動圖示及滑鼠移入後的進度清單，皆顯示 guide.zip 已下載 45%](docs/screenshots/floating-progress.png)
 
-在「設定」勾選「最小化到通知欄」後，最小化會將主視窗收進 Windows 工作列的通知區域，點擊 SamUGet 通知欄圖示即可還原。
+在「設定」勾選「最小化到通知欄」後，最小化會將主視窗收進 Windows 工作列的通知區域，雙擊 SamUGet 通知欄圖示可還原主視窗。右鍵選單與浮動圖示相同，可新增任務、開始下載、暫停下載、顯示視窗或結束程式。
 
 ### 油猴安裝與使用
 
@@ -42,16 +42,16 @@ Firefox 和 Chrome 共用同一支腳本。配對和傳送網址都從 Tampermon
 
 1. **安裝油猴**　依瀏覽器選擇 [Firefox 附加元件](https://addons.mozilla.org/firefox/addon/tampermonkey/) 或 [Chrome 安裝頁](https://www.tampermonkey.net/index.php?browser=chrome)。
 2. **安裝腳本**　從油猴選單開啟「新增腳本」，把 [SamUGet 油猴腳本](scripts/samuget.user.js) 的完整內容貼入編輯器並儲存，然後重新整理網頁。完整 ZIP 內也有 `scripts/samuget.user.js`。
-3. **配對**　開啟 SamUGet 0.2，在「設定」點選「複製配對碼」。回到瀏覽器，從油猴選單點選「設定 SamUGet 配對碼」並貼上。若同時使用 Firefox 和 Chrome，請在兩個瀏覽器各貼一次同一組碼。
+3. **配對**　開啟 SamUGet，在「設定」點選「複製配對碼」。回到瀏覽器，從油猴選單點選「設定 SamUGet 配對碼」並貼上。若同時使用 Firefox 和 Chrome，請在兩個瀏覽器各貼一次同一組碼。
 4. **傳送下載**　保持 SamUGet 開啟。在瀏覽器的油猴選單選「傳送目前網址到 SamUGet」。網址會帶入 SamUGet 的「新增下載」，確認儲存位置後即可建立任務。
 
 Chrome 138 以上請在 `chrome://extensions` 開啟 Tampermonkey 的「詳細資料」，啟用「允許使用者指令碼」。 [Tampermonkey 說明](https://www.tampermonkey.net/faq.php?locale=en&q=Q209)
 
 ### Firefox 擴充功能安裝與使用
 
-SamUGet 0.2.1 的 Firefox 擴充功能可接手瀏覽器下載，也可從右鍵選單傳送連結。正式安裝檔請見 [GitHub v0.2.1 發行頁](https://github.com/SamLaio/SamUGet/releases/tag/v0.2.1)。
+SamUGet 0.2.2 的 Firefox 擴充功能可接手瀏覽器下載，也可從右鍵選單傳送連結。正式安裝檔請見 [GitHub v0.2.2 發行頁](https://github.com/SamLaio/SamUGet/releases/tag/v0.2.2)。
 
-1. 下載 [SamUGet-Firefox-0.2.9.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.1/SamUGet-Firefox-0.2.9.xpi)。在 Firefox 開啟 `about:addons`，從齒輪選單選「從檔案安裝附加元件」，選取該檔案。
+1. 下載 [SamUGet-Firefox-0.2.10.xpi](https://github.com/SamLaio/SamUGet/releases/download/v0.2.2/SamUGet-Firefox-0.2.10.xpi)。在 Firefox 開啟 `about:addons`，從齒輪選單選「從檔案安裝附加元件」，選取該檔案。
 2. 在 SamUGet「設定」複製配對碼，開啟 Firefox 工具列的 SamUGet 擴充功能，貼上配對碼並按「測試連線」，確認成功後儲存。
 3. 保持 SamUGet 開啟，照常在 Firefox 點擊下載連結，擴充功能會自動將支援的下載交給 SamUGet。也可以對連結按右鍵，選擇「傳送到 SamUGet」。
 4. 需要由 Firefox 原生下載的網址，可逐行加入 SamUGet「設定 → 下載略過清單」。預設清單為空白。

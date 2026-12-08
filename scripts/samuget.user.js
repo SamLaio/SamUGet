@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         傳送下載到 SamUGet
 // @namespace    https://github.com/SamLaio/SamUGet
-// @version      0.2.1
+// @version      0.2.2
+// @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACZUlEQVR42u2dwU0DMRBF16OtgAYQNYQbFSBxg2aogGbghkQF3EgNiAZoAa6wSiCbePxn7PdvUaIkft9jjx07M00IISRT8XjTs831V4+wPrcvJawBvUL3NqMAXWuGAV8b/QXw2mgw4GujwYCvNcGArzXBgK81wYCvNcFApJXR+7VRYMDXmsAQJNac9Yu/vz3/enxxeTN1sR0dffhZgl8quhHLrQrL3OuPfU2KLAgJDIg8/Kzp2ZGjYMmYCGAIwgCEARiAMAADEAZgAMIADEAYgAEIAzAAYQAGIAyYOJYyCX9irHHKoeVnpYmAQxt76u+7keHLhyBvE6LDDzEHeDU+A/wwk7AKQoRTdGGyoNYwohxhDJWGtoIS6fxouHWAN5xoh3dDLsS8IEU8OR12JVwbVtRj62xFYIB/r418aSN8BJwKL/qNmRRD0LEQM9wbSzMHrIWZ5dJeqkn4UKiZbkyWFleUNk/3Vd/v8fxq73N3H6/VPmd7+zB535R0NaA2+P9MqAnf04ifBrgNQZ7wd8H2gu/dFssIfwndE753mywr/BY9v0Xb2IroKQ1t3fsVqt3GeaTeti+bUXYcGx2+Z76PASsAq0xgEmYvCAPIXIQT8TAR8BdgZRY0VBoacZ3CHNCTAcp8OlJKSwSMnAX1HAUebTOP0kw9mlCrTc3+uLUnEzzbMrf44lm3qVt0osLf10/SEldkQSzEMKBJ1VCGn91MrWXpVuAzBOWaA4gC/+KepqgiDfyVQxAm+JW1NWU9dWoKr5yEMaE+o0JJc21deVMUsgd+hQgYPSJqdcASoa76aNARQiiIvgEKUuqJU797fgAAAABJRU5ErkJggg==
 // @match        http://*/*
 // @match        https://*/*
 // @grant        GM_registerMenuCommand

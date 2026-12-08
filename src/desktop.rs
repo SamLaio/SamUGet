@@ -124,7 +124,7 @@ pub(super) fn open(directory: PathBuf, source: Option<String>) -> Result<()> {
             };
             #[cfg(windows)]
             if positions.minimize_to_tray {
-                match crate::tray::Tray::new(creation) {
+                match crate::tray::Tray::new(creation, &creation.egui_ctx) {
                     Ok(tray) => app.tray = Some(tray),
                     Err(error) => app.status = error.to_string(),
                 }
@@ -190,6 +190,7 @@ struct Worker {
     control: Arc<crate::TransferControl>,
     requested_id: Option<usize>,
     editing_queue: bool,
+    deleting_tasks: bool,
     transferring: bool,
     resume_requested: bool,
     resolving_conflict: bool,
@@ -275,6 +276,7 @@ impl Desktop {
                 command,
                 Command::ClearCompleted | Command::Reorder { .. } | Command::Delete { .. }
             ),
+            deleting_tasks: matches!(command, Command::ClearCompleted | Command::Delete { .. }),
             transferring: matches!(command, Command::Run { .. }),
             resume_requested: false,
             resolving_conflict: matches!(command, Command::Resolve { .. }),
@@ -306,7 +308,11 @@ impl Desktop {
                         self.conflict_error = None;
                         self.conflict_name = None;
                     }
-                    message
+                    if worker.deleting_tasks {
+                        "就緒".into()
+                    } else {
+                        message
+                    }
                 }
                 Ok(Err(error)) => match error.downcast::<Conflict>() {
                     Ok(conflict) => {
@@ -545,6 +551,16 @@ impl eframe::App for Desktop {
     }
 
     fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self
+            .tray
+            .as_ref()
+            .is_some_and(crate::tray::Tray::menu_requested)
+        {
+            context.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            context.request_repaint();
+        }
+
         if !self.adding
             && !self.exiting
             && let Ok(inbox) = &self.browser_inbox
@@ -651,7 +667,23 @@ impl eframe::App for Desktop {
         if let Some(source) = event.source {
             self.open_add(&context, Some(source));
         }
-        match event.action {
+        let action = event.action;
+        #[cfg(windows)]
+        let action = if let Some(tray) = &self.tray {
+            match tray.take_menu_action(
+                !self.exiting && start_id.is_some(),
+                !self.exiting && pause_id.is_some(),
+            ) {
+                Ok(tray_action) => tray_action.or(action),
+                Err(error) => {
+                    self.status = format!("無法開啟通知欄圖示選單：{error}");
+                    action
+                }
+            }
+        } else {
+            action
+        };
+        match action {
             Some(Menu::Add) => self.open_add(&context, None),
             Some(Menu::Start) => {
                 if let Some(id) = start_id {
@@ -1145,7 +1177,7 @@ impl eframe::App for Desktop {
                         let mut enabled = self.tray.is_some();
                         if ui.checkbox(&mut enabled, "最小化到通知欄").changed() {
                             if enabled {
-                                match crate::tray::Tray::new(frame) {
+                                match crate::tray::Tray::new(frame, &context) {
                                     Ok(tray) => self.tray = Some(tray),
                                     Err(error) => self.status = error.to_string(),
                                 }

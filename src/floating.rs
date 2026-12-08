@@ -507,18 +507,30 @@ fn menu_items(can_start: bool, can_pause: bool) -> [(&'static str, Menu, bool); 
 
 #[cfg(windows)]
 fn native_menu(title: &str, can_start: bool, can_pause: bool) -> anyhow::Result<Option<Menu>> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    use windows_core::{HSTRING, PCWSTR};
+
+    let window = unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title))? };
+    native_menu_for_window(window, can_start, can_pause)
+}
+
+#[cfg(windows)]
+pub(super) fn native_menu_for_window(
+    window: windows::Win32::Foundation::HWND,
+    can_start: bool,
+    can_pause: bool,
+) -> anyhow::Result<Option<Menu>> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, FindWindowW, GetCursorPos, MF_GRAYED, MF_STRING,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_GRAYED, MF_STRING,
         PostMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
         TrackPopupMenu, WM_NULL,
     };
-    use windows_core::{HSTRING, PCWSTR};
+    use windows_core::HSTRING;
 
     let items = menu_items(can_start, can_pause);
-    // A native popup can extend past the floating viewport. Destroy it after tracking returns.
+    // Destroy the popup after Windows finishes tracking it.
     unsafe {
-        let window = FindWindowW(PCWSTR::null(), &HSTRING::from(title))?;
         let menu = CreatePopupMenu()?;
         let selection = (|| -> windows_core::Result<usize> {
             for (index, (label, _, enabled)) in items.iter().enumerate() {

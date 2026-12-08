@@ -27,7 +27,7 @@ cargo test --locked
 Windows x64 交付建置使用 [aria2 1.37.0 官方發行](https://github.com/aria2/aria2/releases/tag/release-1.37.0)的 `aria2-1.37.0-win-64bit-build1.zip`。解壓後設定 `SAMUGET_ARIA2_EXE` 為其中的 `aria2c.exe` 絕對路徑。此版 EXE 的 SHA-256 為 `BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2`。
 
 ```powershell
-$productVersion = '0.2.1'
+$productVersion = '0.2.2'
 if ((Get-FileHash -LiteralPath $env:SAMUGET_ARIA2_EXE).Hash -ne 'BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2') {
     throw '內建 aria2 的 SHA-256 不符'
 }

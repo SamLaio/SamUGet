@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "name": "傳送到 SamUGet",
   "description": "將 Firefox 的 HTTP／HTTPS 下載或右鍵選取的網址送到 SamUGet。",
-  "version": "0.2.9",
+  "version": "0.2.10",
+  "icons": { "96": "icon.png" },
   "permissions": ["downloads", "menus", "storage", "webRequest", "webRequestBlocking"],
   "host_permissions": ["http://127.0.0.1/*", "https://d1.wcdn.date/*"],
   "background": { "scripts": ["background.js"] },
-  "action": { "default_title": "SamUGet 配對設定" },
+  "action": { "default_title": "SamUGet 配對設定", "default_icon": "icon.png" },
   "options_ui": { "page": "options.html", "open_in_tab": true },
   "browser_specific_settings": {
     "gecko": {
