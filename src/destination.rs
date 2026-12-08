@@ -324,6 +324,7 @@ mod tests {
             external: false,
             overwrite: false,
             completed: false,
+            name_from_response: false,
             queued_at: None,
             staging: None,
             staged: false,

@@ -11,7 +11,7 @@ use crate::browser_inbox::{BrowserDownload, BrowserInbox};
 use crate::destination::{Choice, Conflict, Source};
 use crate::floating::{ActiveTask, Floating, Menu, Progress};
 use crate::toolbar::Action;
-use crate::{Command, Task, execute, load};
+use crate::{Command, Task, execute, load, recent_download_folders, same_download_folder};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_DOWNLOAD_LIMIT: usize = 32;
@@ -90,6 +90,7 @@ pub(super) fn open(directory: PathBuf, source: Option<String>) -> Result<()> {
                 #[cfg(windows)]
                 tray: None,
                 browser_inbox: BrowserInbox::open(&directory, context.clone()),
+                fixed_folders: read_fixed_folders(&directory),
                 directory,
                 tasks: Vec::new(),
                 selected: None,
@@ -113,6 +114,9 @@ pub(super) fn open(directory: PathBuf, source: Option<String>) -> Result<()> {
                 browser_download: None,
                 browser_headers: VecDeque::new(),
                 output: String::new(),
+                recent_folders: Vec::new(),
+                folder_menu_open: false,
+                fixed_folders_input: None,
                 add_error: None,
                 settings_limit: None,
                 bypass_input: None,
@@ -168,6 +172,10 @@ struct Desktop {
     browser_download: Option<BrowserDownload>,
     browser_headers: VecDeque<(String, reqwest::header::HeaderMap)>,
     output: String,
+    recent_folders: Vec<PathBuf>,
+    folder_menu_open: bool,
+    fixed_folders: Vec<PathBuf>,
+    fixed_folders_input: Option<String>,
     add_error: Option<String>,
     settings_limit: Option<String>,
     bypass_input: Option<String>,
@@ -218,8 +226,13 @@ impl Desktop {
     fn open_add(&mut self, context: &egui::Context, source: Option<String>) {
         if !self.adding {
             self.start_immediately = false;
+            self.folder_menu_open = false;
             self.add_error = None;
-            self.output = last_download_folder(&self.directory, &self.tasks)
+            self.recent_folders = recent_download_folders(&self.directory, &self.tasks);
+            self.output = self
+                .recent_folders
+                .first()
+                .cloned()
                 .or_else(dirs::download_dir)
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
@@ -987,7 +1000,13 @@ impl eframe::App for Desktop {
             self.start(&context, command);
         }
         if self.adding {
-            let height = if self.add_error.is_some() { 176. } else { 152. };
+            let base_height = if self.add_error.is_some() { 176. } else { 152. };
+            let height = if self.folder_menu_open {
+                let rows = self.recent_folders.len().max(1) + self.fixed_folders.len().clamp(1, 3);
+                base_height + 56. + 24. * rows as f32
+            } else {
+                base_height
+            };
             let viewport = egui::ViewportBuilder::default()
                 .with_title("新增下載")
                 .with_inner_size([430., height])
@@ -998,18 +1017,25 @@ impl eframe::App for Desktop {
                 .with_always_on_top()
                 .with_active(true);
             context.show_viewport_immediate(add_viewport(), viewport, |ui, class| {
-                if class != egui::ViewportClass::EmbeddedWindow
-                    && ui.input(|input| {
-                        input.viewport().close_requested() || input.key_pressed(egui::Key::Escape)
-                    })
-                {
-                    self.adding = false;
-                    return;
+                if class != egui::ViewportClass::EmbeddedWindow {
+                    let (close, escape) = ui.input(|input| {
+                        (
+                            input.viewport().close_requested(),
+                            input.key_pressed(egui::Key::Escape),
+                        )
+                    });
+                    if close || (escape && !self.folder_menu_open) {
+                        self.adding = false;
+                        return;
+                    }
+                    if escape {
+                        self.folder_menu_open = false;
+                    }
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.label("網址、磁力連結或種子檔路徑");
                     ui.horizontal(|ui| {
-                        path_input(ui, &mut self.url);
+                        path_input(ui, &mut self.url, 0.);
                         #[cfg(windows)]
                         if ui
                             .add(
@@ -1027,7 +1053,17 @@ impl eframe::App for Desktop {
                     });
                     ui.label("儲存資料夾");
                     ui.horizontal(|ui| {
-                        path_input(ui, &mut self.output);
+                        let spacing = ui.spacing().item_spacing.x;
+                        path_input(ui, &mut self.output, FOLDER_MENU_WIDTH + spacing);
+                        let toggle = egui::Button::new(if self.folder_menu_open {
+                            "路徑 ▲"
+                        } else {
+                            "路徑 ▼"
+                        })
+                        .min_size(egui::vec2(FOLDER_MENU_WIDTH, 0.));
+                        if ui.add(toggle).clicked() {
+                            self.folder_menu_open = !self.folder_menu_open;
+                        }
                         #[cfg(windows)]
                         if ui
                             .add(
@@ -1046,6 +1082,26 @@ impl eframe::App for Desktop {
                             }
                         }
                     });
+                    if self.folder_menu_open {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.strong("最近使用");
+                            let selected =
+                                download_folder_options(ui, &self.recent_folders, &self.output);
+                            ui.separator();
+                            ui.strong("固定路徑");
+                            let fixed = egui::ScrollArea::vertical()
+                                .id_salt("fixed-download-folder-picker")
+                                .max_height(72.)
+                                .show(ui, |ui| {
+                                    download_folder_options(ui, &self.fixed_folders, &self.output)
+                                })
+                                .inner;
+                            if let Some(folder) = selected.or(fixed) {
+                                self.output = folder;
+                                self.folder_menu_open = false;
+                            }
+                        });
+                    }
                     ui.checkbox(&mut self.start_immediately, "建立後立即下載");
                     let submit = if self.start_immediately {
                         "建立並下載"
@@ -1065,10 +1121,12 @@ impl eframe::App for Desktop {
                         match source_url(self.url.trim().trim_matches('"')) {
                             Ok(url) if !self.output.trim().is_empty() => {
                                 let mut referer = None;
+                                let mut name_from_response = false;
                                 if let Some(download) = self.browser_download.take()
                                     && download.source == self.url.trim()
                                 {
                                     referer = download.referer;
+                                    name_from_response = download.name_from_response;
                                     if !download.headers.is_empty() {
                                         self.browser_headers
                                             .retain(|(source, _)| source != url.as_str());
@@ -1084,6 +1142,7 @@ impl eframe::App for Desktop {
                                     Command::AddTo {
                                         url,
                                         folder: self.output.trim().into(),
+                                        name_from_response,
                                         start: false,
                                         queue: self.start_immediately,
                                         referer,
@@ -1149,6 +1208,45 @@ impl eframe::App for Desktop {
                             ui.label(format!("油猴連線：{error:#}"));
                         }
                     });
+                    egui::CollapsingHeader::new("固定下載路徑").show(ui, |ui| {
+                        let input = self.fixed_folders_input.get_or_insert_with(|| {
+                            self.fixed_folders
+                                .iter()
+                                .map(|path| path.to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        });
+                        ui.label("每行一個資料夾，依輸入順序顯示。");
+                        ui.add(
+                            egui::TextEdit::multiline(input)
+                                .desired_width(310.)
+                                .desired_rows(4),
+                        );
+                        ui.horizontal(|ui| {
+                            #[cfg(windows)]
+                            if ui.button("加入資料夾").clicked()
+                                && let Some(folder) = rfd::FileDialog::new()
+                                    .set_title("加入固定下載路徑")
+                                    .pick_folder()
+                            {
+                                if !input.is_empty() && !input.ends_with('\n') {
+                                    input.push('\n');
+                                }
+                                input.push_str(&folder.to_string_lossy());
+                            }
+                            if ui.button("儲存固定路徑").clicked() {
+                                match save_fixed_folders(&self.directory, input) {
+                                    Ok(folders) => {
+                                        self.fixed_folders = folders;
+                                        self.status = "已儲存固定下載路徑".into();
+                                    }
+                                    Err(error) => {
+                                        self.status = format!("無法儲存固定下載路徑：{error}")
+                                    }
+                                }
+                            }
+                        });
+                    });
                     if let Ok(inbox) = &self.browser_inbox {
                         egui::CollapsingHeader::new("下載略過清單").show(ui, |ui| {
                             let bypass =
@@ -1192,6 +1290,7 @@ impl eframe::App for Desktop {
             self.settings_limit = (open && saved.is_none()).then_some(input);
             if self.settings_limit.is_none() {
                 self.bypass_input = None;
+                self.fixed_folders_input = None;
             }
             if let Some(limit) = saved {
                 self.positions.download_limit = limit;
@@ -1232,14 +1331,36 @@ pub(super) fn window_position(viewport: &egui::ViewportInfo) -> Option<[f32; 2]>
 }
 
 const PICK_BUTTON_WIDTH: f32 = 89.;
+const FOLDER_MENU_WIDTH: f32 = 56.;
 
-fn path_input(ui: &mut egui::Ui, path: &mut String) {
-    let width = if cfg!(windows) {
-        ui.available_width() - PICK_BUTTON_WIDTH - ui.spacing().item_spacing.x
+fn path_input(ui: &mut egui::Ui, path: &mut String, reserved: f32) {
+    let picker = if cfg!(windows) {
+        PICK_BUTTON_WIDTH + ui.spacing().item_spacing.x
     } else {
-        ui.available_width()
+        0.
     };
+    let width = ui.available_width() - picker - reserved;
     ui.add(egui::TextEdit::singleline(path).desired_width(width.max(0.)));
+}
+
+fn download_folder_options(ui: &mut egui::Ui, folders: &[PathBuf], output: &str) -> Option<String> {
+    if folders.is_empty() {
+        ui.weak("尚無路徑");
+    }
+    let mut selection = None;
+    for folder in folders {
+        let path = folder.to_string_lossy();
+        let selected = same_download_folder(folder, Path::new(output));
+        let label = egui::Button::selectable(selected, path.as_ref()).truncate();
+        if ui
+            .add_sized([ui.available_width(), 16.], label)
+            .on_hover_text(path.as_ref())
+            .clicked()
+        {
+            selection = Some(path.into_owned());
+        }
+    }
+    selection
 }
 
 fn add_viewport() -> egui::ViewportId {
@@ -1255,11 +1376,31 @@ fn show_main(context: &egui::Context) {
     context.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
 }
 
-fn last_download_folder(directory: &Path, tasks: &[Task]) -> Option<PathBuf> {
-    std::fs::File::open(directory.join("last-download-folder.json"))
+fn read_fixed_folders(directory: &Path) -> Vec<PathBuf> {
+    std::fs::File::open(directory.join("fixed-download-folders.json"))
         .ok()
         .and_then(|file| serde_json::from_reader(file).ok())
-        .or_else(|| tasks.last()?.output.parent().map(PathBuf::from))
+        .unwrap_or_default()
+}
+
+fn save_fixed_folders(directory: &Path, input: &str) -> Result<Vec<PathBuf>> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for line in input
+        .lines()
+        .map(str::trim)
+        .map(|line| line.trim_matches('"'))
+        .filter(|line| !line.is_empty())
+    {
+        let folder = std::path::absolute(line)?;
+        if !folders
+            .iter()
+            .any(|path| same_download_folder(path, &folder))
+        {
+            folders.push(folder);
+        }
+    }
+    crate::save(&directory.join("fixed-download-folders.json"), &folders)?;
+    Ok(folders)
 }
 
 fn reveal_file_location(folder: &Path, file: Option<&Path>) -> std::io::Result<()> {

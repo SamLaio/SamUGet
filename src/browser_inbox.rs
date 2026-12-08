@@ -22,6 +22,7 @@ pub(super) struct BrowserInbox {
 
 pub(super) struct BrowserDownload {
     pub source: String,
+    pub name_from_response: bool,
     pub referer: Option<String>,
     pub headers: HeaderMap,
 }
@@ -161,7 +162,9 @@ fn receive(
     sender: &SyncSender<BrowserDownload>,
     bypass: &RwLock<Vec<String>>,
 ) -> u16 {
-    if request.method() != &Method::Post || request.url() != "/download" {
+    if request.method() != &Method::Post
+        || !matches!(request.url(), "/download" | "/download-direct")
+    {
         return 404;
     }
     let header = |name: &'static str| {
@@ -241,8 +244,15 @@ fn receive(
     {
         return 400;
     }
+    let name_from_response = request.url() == "/download-direct";
+    if name_from_response
+        && !reqwest::Url::parse(&source).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+    {
+        return 400;
+    }
     match sender.try_send(BrowserDownload {
         source,
+        name_from_response,
         referer,
         headers,
     }) {

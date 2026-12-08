@@ -18,6 +18,84 @@ fn run(directory: &TempDir, args: &[&str]) -> Output {
 }
 
 #[test]
+fn direct_download_gets_the_filename_and_payload_from_one_response() {
+    let directory = TempDir::new().unwrap();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/attachment", server.local_addr().unwrap());
+    let folder = directory.path().to_str().unwrap();
+    let added = run(
+        &directory,
+        &["add-to", &url, folder, "--name-from-response"],
+    );
+    assert!(added.status.success(), "{added:?}");
+    server.set_nonblocking(true).unwrap();
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    server.set_nonblocking(false).unwrap();
+
+    let handled = thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let request = read_request(&mut stream);
+        assert!(request.starts_with("GET /attachment "));
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=actual.zip\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata").unwrap();
+        server
+    });
+    let result = run(&directory, &["run", "1"]);
+    assert!(result.status.success(), "{result:?}");
+    let server = handled.join().unwrap();
+    server.set_nonblocking(true).unwrap();
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        fs::read(directory.path().join("actual.zip")).unwrap(),
+        b"data"
+    );
+    assert!(!directory.path().join("attachment").exists());
+}
+
+#[test]
+fn keeps_five_unique_recent_folders_and_reads_the_legacy_path() {
+    let directory = TempDir::new().unwrap();
+    let state = directory.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let history = state.join("last-download-folder.json");
+    let legacy = directory.path().join("legacy");
+    fs::write(&history, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+    let folder = |id| directory.path().join(format!("folder-{id}"));
+    let add = |folder: &std::path::Path, name: &str| {
+        let path = folder.join(name);
+        let added = run(
+            &directory,
+            &[
+                "add",
+                "https://example.invalid/file.zip",
+                path.to_str().unwrap(),
+            ],
+        );
+        assert!(added.status.success(), "{added:?}");
+    };
+    let read = || -> Vec<std::path::PathBuf> {
+        serde_json::from_slice(&fs::read(&history).unwrap()).unwrap()
+    };
+
+    add(&folder(0), "first.zip");
+    assert_eq!(read(), [folder(0), legacy]);
+    for id in 1..=5 {
+        add(&folder(id), "first.zip");
+    }
+    add(&folder(2), "second.zip");
+    assert_eq!(
+        read(),
+        [folder(2), folder(5), folder(4), folder(3), folder(1)]
+    );
+}
+
+#[test]
 fn can_add_and_finish_another_task_while_a_transfer_is_open() {
     let directory = TempDir::new().unwrap();
     let first = TcpListener::bind("127.0.0.1:0").unwrap();

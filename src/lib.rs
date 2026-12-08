@@ -40,6 +40,8 @@ enum Command {
         url: Url,
         output: PathBuf,
         #[arg(skip)]
+        name_from_response: bool,
+        #[arg(skip)]
         referer: Option<String>,
         #[arg(long, help = "建立後立即下載")]
         start: bool,
@@ -50,6 +52,8 @@ enum Command {
     AddTo {
         url: Url,
         folder: PathBuf,
+        #[arg(long, help = "從實際下載回應取得檔名")]
+        name_from_response: bool,
         #[arg(skip)]
         referer: Option<String>,
         #[arg(long, help = "建立後立即下載")]
@@ -88,6 +92,8 @@ struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     referer: Option<String>,
     completed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    name_from_response: bool,
     #[serde(default)]
     external: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,11 +227,17 @@ fn execute(
         Command::AddTo {
             url,
             folder,
+            name_from_response,
             referer,
             start,
             queue,
         } => {
+            ensure!(
+                !name_from_response || matches!(url.scheme(), "http" | "https"),
+                "只有 HTTP／HTTPS 支援從下載回應取得檔名"
+            );
             let name = match url.scheme() {
+                "http" | "https" if name_from_response => filename::suggested_name(None, &url),
                 "http" | "https" => filename::resolve(&url)?,
                 "magnet" => url
                     .query_pairs()
@@ -238,6 +250,7 @@ fn execute(
             Command::Add {
                 url,
                 output: folder.join(name),
+                name_from_response,
                 referer,
                 start,
                 queue,
@@ -254,25 +267,41 @@ fn execute(
         Command::Add {
             url,
             output,
+            name_from_response,
             referer,
             start,
             queue,
         } => {
-            let external = aria2::required(&url, &output)?;
+            let external = !name_from_response && aria2::required(&url, &output)?;
             let check_name = !external || matches!(url.scheme(), "ftp" | "sftp");
             let output = std::path::absolute(output)?;
             ensure!(output.file_name().is_some(), "請指定輸出檔名");
-            if let Some(folder) = output.parent() {
-                save(&directory.join("last-download-folder.json"), folder)?;
-            }
             let request = destination::Source::Add {
                 url: url.into(),
                 referer,
                 start,
                 queue,
             };
-            let output = destination::choose(&tasks, output, request.clone(), None, check_name)?;
-            tasks.push(new_task(request, output, external, &tasks, false));
+            let output = if name_from_response {
+                destination::choose(&tasks, output, request.clone(), None, true).or_else(
+                    |error| match error.downcast::<destination::Conflict>() {
+                        Ok(conflict) => destination::choose(
+                            &tasks,
+                            conflict.path,
+                            request.clone(),
+                            Some(&destination::Choice::Number),
+                            true,
+                        ),
+                        Err(error) => Err(error),
+                    },
+                )?
+            } else {
+                destination::choose(&tasks, output, request.clone(), None, check_name)?
+            };
+            remember_download_folder(directory, &tasks, &output)?;
+            let mut task = new_task(request, output, external, &tasks, false);
+            task.name_from_response = name_from_response;
+            tasks.push(task);
             save(&state, &tasks)?;
             if queue {
                 return Ok(format!("任務 {} 已排入下載佇列", tasks.len()));
@@ -333,6 +362,7 @@ fn execute(
                 let external = matches!(Url::parse(url)?.scheme(), "ftp" | "sftp");
                 let queue = *queue;
                 let start = *start;
+                remember_download_folder(directory, &tasks, &output)?;
                 tasks.push(new_task(
                     source,
                     output,
@@ -446,7 +476,11 @@ fn execute(
     let transfers = lock_file(&directory.join("transfers.lock"))?;
     transfers.try_lock_shared().context("目前無法開始下載")?;
     let _output_lock = output_lease(directory, &task.output)?;
-    if destination::single_file(&task) && !task.overwrite && destination::exists(&task.output) {
+    if destination::single_file(&task)
+        && !task.name_from_response
+        && !task.overwrite
+        && destination::exists(&task.output)
+    {
         return Err(destination::Conflict {
             path: task.output,
             source: destination::Source::Run { id },
@@ -462,16 +496,16 @@ fn execute(
         control.wait_until_running()?;
         control.task_id.store(id, Ordering::Relaxed);
     }
-    if !task.staged {
+    let resolved_name = if task.staged {
+        None
+    } else {
         let transfer = if task.external {
-            aria2::download(&task, &stage, directory, id, control)
+            aria2::download(&task, &stage, directory, id, control).map(|()| None)
         } else {
             download(&task, &stage, control)
         };
-        if let Err(error) = transfer {
-            bail!("任務 {id} 已保留，下載失敗：{error}");
-        }
-    }
+        transfer.map_err(|error| anyhow!("任務 {id} 已保留，下載失敗：{error}"))?
+    };
     if let Some(control) = control {
         control.wait_until_running()?;
     }
@@ -484,7 +518,24 @@ fn execute(
         "任務已變更，無法更新狀態"
     );
     record.staged = true;
+    if let Some(name) = resolved_name {
+        record.output.set_file_name(name);
+        record.name_from_response = false;
+    }
     save(&state, &tasks)?;
+    let record = &tasks[id - 1];
+    let _resolved_lock = (!same_download_folder(&record.output, &task.output))
+        .then(|| output_lease(directory, &record.output))
+        .transpose()?;
+    if destination::single_file(record) && !record.overwrite {
+        destination::choose(
+            &tasks,
+            record.output.clone(),
+            destination::Source::Run { id },
+            None,
+            true,
+        )?;
+    }
     let record = &mut tasks[id - 1];
     destination::publish(record, id)?;
     record.completed = true;
@@ -502,6 +553,7 @@ impl Task {
             output: PathBuf::new(),
             referer: None,
             completed: false,
+            name_from_response: false,
             external: false,
             queued_at: None,
             staging: None,
@@ -541,6 +593,7 @@ fn new_task(
         output,
         referer,
         completed: false,
+        name_from_response: false,
         external,
         queued_at: queue.then(|| next_queue_position(tasks)),
         staging: None,
@@ -586,6 +639,56 @@ fn load(path: &Path) -> Result<Vec<Task>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error.into()),
     }
+}
+
+const RECENT_DOWNLOAD_LIMIT: usize = 5;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DownloadFolderHistory {
+    Recent(Vec<PathBuf>),
+    Legacy(PathBuf),
+}
+
+fn recent_download_folders(directory: &Path, tasks: &[Task]) -> Vec<PathBuf> {
+    let history = File::open(directory.join("last-download-folder.json"))
+        .ok()
+        .and_then(|file| serde_json::from_reader(file).ok());
+    if let Some(DownloadFolderHistory::Recent(folders)) = history {
+        return folders;
+    }
+
+    let legacy = match history {
+        Some(DownloadFolderHistory::Legacy(folder)) => Some(folder),
+        _ => None,
+    };
+    let mut recent: Vec<PathBuf> = Vec::new();
+    for folder in legacy
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(tasks.iter().rev().filter_map(|task| task.output.parent()))
+    {
+        if !recent.iter().any(|path| same_download_folder(path, folder)) {
+            recent.push(folder.to_path_buf());
+            if recent.len() == RECENT_DOWNLOAD_LIMIT {
+                break;
+            }
+        }
+    }
+    recent
+}
+
+fn remember_download_folder(directory: &Path, tasks: &[Task], output: &Path) -> Result<()> {
+    let folder = output.parent().context("缺少儲存資料夾")?;
+    let mut recent = recent_download_folders(directory, tasks);
+    recent.retain(|path| !same_download_folder(path, folder));
+    recent.insert(0, folder.to_path_buf());
+    recent.truncate(RECENT_DOWNLOAD_LIMIT);
+    save(&directory.join("last-download-folder.json"), &recent)
+}
+
+fn same_download_folder(left: &Path, right: &Path) -> bool {
+    left == right || (cfg!(windows) && left.as_os_str().eq_ignore_ascii_case(right.as_os_str()))
 }
 
 fn save<T: Serialize + ?Sized>(path: &Path, data: &T) -> Result<()> {
@@ -659,7 +762,11 @@ fn download_response(
     Ok(response)
 }
 
-fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Result<()> {
+fn download(
+    task: &Task,
+    stage: &Path,
+    control: Option<&TransferControl>,
+) -> Result<Option<String>> {
     let mut output = File::create(stage.join(destination::PAYLOAD))?;
     let headers = control
         .and_then(|control| control.browser_headers.as_ref())
@@ -680,6 +787,13 @@ fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Res
         let host = response.url().host_str().unwrap_or("未知主機");
         bail!("{location}（{host}）回傳 HTTP {}", response.status());
     }
+    let name = task.name_from_response.then(|| {
+        let header = response
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok());
+        filename::suggested_name(header, response.url())
+    });
     let mut response = response;
     let length = response.content_length();
     if let (Some(control), Some(total)) = (control, length) {
@@ -706,7 +820,7 @@ fn download(task: &Task, stage: &Path, control: Option<&TransferControl>) -> Res
         "下載長度不符"
     );
     output.sync_all()?;
-    Ok(())
+    Ok(name)
 }
 
 #[cfg(test)]
